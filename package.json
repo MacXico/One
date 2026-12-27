@@ -1,0 +1,44 @@
+{
+  "name": "pitchcraft-cricket",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/engine",
+    "apps/web",
+    "apps/server"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "npm run dev -w @pitchcraft/web",
+    "dev:server": "npm run dev -w @pitchcraft/server",
+    "typecheck": "npm run typecheck -w @pitchcraft/engine && npm run typecheck -w @pitchcraft/web && npm run typecheck -w @pitchcraft/server",
+    "build": "npm run build -w @pitchcraft/engine && npm run build -w @pitchcraft/web && npm run build -w @pitchcraft/server",
+    "build:engine": "npm run build -w @pitchcraft/engine",
+    "build:web": "npm run build -w @pitchcraft/web",
+    "build:server": "npm run build -w @pitchcraft/server",
+    "test": "npm run test -w @pitchcraft/engine && npm run test -w @pitchcraft/web && npm run test -w @pitchcraft/server",
+    "test:engine": "npm run test -w @pitchcraft/engine",
+    "test:web": "npm run test -w @pitchcraft/web",
+    "test:server": "npm run test -w @pitchcraft/server",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.9"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.21.5": true,
+    "better-sqlite3@11.10.0": true
+  },
+  "overrides": {
+    "vite": "^6.4.6"
+  }
+}

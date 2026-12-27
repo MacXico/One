@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dev-dist/
+*.tsbuildinfo
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.env
+.env.local
+test-results/
+playwright-report/
+e2e/screenshots/
+android/
+ios/
+.DS_Store

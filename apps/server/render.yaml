@@ -1,0 +1,25 @@
+# Render Blueprint for PitchCraft Cricket Authoritative Realtime Server
+# Note (Risk R-10): Render looks for render.yaml at the repository root by default;
+# either copy/link this file to the repo root or set Blueprint path to apps/server/render.yaml.
+# Free tier note: SQLite storage at /tmp is ephemeral across deploys/restarts and free
+# instances spin down after ~15m idle (~30-50s cold start). Attach a persistent disk
+# and set DATABASE_PATH=/data/pitchcraft.sqlite on a paid tier for durable leaderboards.
+
+services:
+  - type: web
+    name: pitchcraft-cricket-server
+    runtime: docker
+    plan: free
+    dockerfilePath: apps/server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DATABASE_PATH
+        value: /tmp/pitchcraft.sqlite
+      - key: CLIENT_ORIGIN
+        sync: false
