@@ -109,6 +109,7 @@ export function LiveMatchScreen() {
 
     const milestones = evaluateMilestones(matchState, localSide);
     if (
+      matchSummary.userWon &&
       matchState.config.playMode === 'AI' &&
       (matchState.config.aiDifficulty === 'PRO' || matchState.config.aiDifficulty === 'LEGEND') &&
       !milestones.includes('PRO_OR_LEGEND_AI')
@@ -168,11 +169,14 @@ export function LiveMatchScreen() {
   ]);
 
   const currentInnings = useMemo(
-    () => (matchState ? getCurrentInnings(matchState) : null),
+    () =>
+      matchState && matchState.innings.length > 0
+        ? matchState.innings[matchState.currentInningsIndex] ?? null
+        : null,
     [matchState]
   );
 
-  if (!matchState || !currentInnings) {
+  if (!matchState) {
     return (
       <div className="flex flex-col items-center justify-center h-full bg-broadcast-950 p-6 text-center gap-4">
         <p className="font-display font-bold text-[24px] uppercase text-chalk">
@@ -189,17 +193,17 @@ export function LiveMatchScreen() {
     );
   }
 
-  const battingTeam = getBattingTeam(matchState);
-  const bowlingTeam = getBowlingTeam(matchState);
-  const striker = getCurrentStriker(matchState);
-  const bowler = getCurrentBowler(matchState);
-  const strikerStats = currentInnings.batterStats[striker.cardId];
-  const bowlerStats = currentInnings.bowlerStats[bowler.cardId];
-  const powerplayActive = isPowerplayOver(matchState);
+  const battingTeam = currentInnings ? getBattingTeam(matchState) : matchState.config.homeTeam;
+  const bowlingTeam = currentInnings ? getBowlingTeam(matchState) : matchState.config.awayTeam;
+  const striker = currentInnings ? getCurrentStriker(matchState) : matchState.config.homeTeam.players[0]!;
+  const bowler = currentInnings ? getCurrentBowler(matchState) : matchState.config.awayTeam.players[0]!;
+  const strikerStats = currentInnings ? currentInnings.batterStats[striker.cardId] : undefined;
+  const bowlerStats = currentInnings ? currentInnings.bowlerStats[bowler.cardId] : undefined;
+  const powerplayActive = currentInnings ? isPowerplayOver(matchState) : false;
   const stadium = getStadiumById(matchState.config.stadiumId);
 
-  const isUserBatting = localSide === currentInnings.battingSide;
-  const isUserBowling = localSide === currentInnings.bowlingSide;
+  const isUserBatting = currentInnings ? localSide === currentInnings.battingSide : false;
+  const isUserBowling = currentInnings ? localSide === currentInnings.bowlingSide : false;
   const activeRole: 'BAT' | 'BOWL' | 'SPECTATOR' = isUserBatting
     ? 'BAT'
     : isUserBowling
@@ -259,17 +263,10 @@ export function LiveMatchScreen() {
           className="w-full h-full block"
         />
 
-        {/* Subtle Jumbotron overlay mirror for instant readability on every screen size */}
+        {/* Canvas Jumbotron renders the big-screen headline; keep accessible mirror without visual overlap */}
         {jumbotronText && (
-          <div
-            data-testid="jumbotron-banner"
-            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 animate-jumbotron-stamp"
-          >
-            <div className="rounded-chip bg-broadcast-950/92 border border-willow-gold/70 px-4 py-1 shadow-stage">
-              <span className="font-display font-extrabold italic text-[22px] tracking-[0.04em] uppercase text-willow-gold leading-none whitespace-nowrap">
-                {jumbotronText}
-              </span>
-            </div>
+          <div data-testid="jumbotron-banner" className="sr-only" aria-live="polite">
+            {jumbotronText}
           </div>
         )}
 
@@ -283,24 +280,34 @@ export function LiveMatchScreen() {
           </div>
         )}
 
-        {/* Bottom-left context chips */}
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 flex flex-col items-start gap-1">
-          {currentInnings.freeHitNextBall && (
-            <span className="rounded-chip bg-floodlight text-broadcast-950 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.05em]">
-              FREE HIT
-            </span>
-          )}
-          {powerplayActive && (
-            <span className="rounded-chip bg-broadcast-950/88 border-l-2 border-l-chalk px-2 py-0.5 font-mono text-[9px] font-semibold text-chalk-secondary uppercase">
-              POWERPLAY
-            </span>
-          )}
-          {currentInnings.dewActive && (
-            <span className="rounded-chip bg-broadcast-950/88 border-l-2 border-l-hawkeye-cyan px-2 py-0.5 font-mono text-[9px] font-semibold text-hawkeye-cyan flex items-center gap-1 uppercase">
-              <Droplets className="h-2.5 w-2.5" /> DEW • -12% SPIN
-            </span>
-          )}
-        </div>
+        {/* Bottom-left context chips (incl. striker micro-strip clear of Jumbotron) */}
+        {currentInnings && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-20 flex flex-col items-start gap-1">
+            <div className="rounded-chip bg-broadcast-950/84 border border-white/10 px-2 py-0.5">
+              <p className="font-mono text-[9px] text-chalk-secondary uppercase leading-none">
+                {striker.shortName}*{' '}
+                <span className="text-chalk font-bold tabular-nums">
+                  {strikerStats?.runs ?? 0} ({strikerStats?.balls ?? 0})
+                </span>
+              </p>
+            </div>
+            {currentInnings.freeHitNextBall && (
+              <span className="rounded-chip bg-floodlight text-broadcast-950 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.05em]">
+                FREE HIT
+              </span>
+            )}
+            {powerplayActive && (
+              <span className="rounded-chip bg-broadcast-950/88 border-l-2 border-l-chalk px-2 py-0.5 font-mono text-[9px] font-semibold text-chalk-secondary uppercase">
+                POWERPLAY
+              </span>
+            )}
+            {currentInnings.dewActive && (
+              <span className="rounded-chip bg-broadcast-950/88 border-l-2 border-l-hawkeye-cyan px-2 py-0.5 font-mono text-[9px] font-semibold text-hawkeye-cyan flex items-center gap-1 uppercase">
+                <Droplets className="h-2.5 w-2.5" /> DEW • -12% SPIN
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Bottom-right Speed/RPM Gun Flag */}
         {speedGunChip && (
@@ -323,16 +330,6 @@ export function LiveMatchScreen() {
             </div>
           </div>
         )}
-
-        {/* Striker micro-strip */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-chip bg-broadcast-950/80 border border-white/10 px-2 py-1">
-          <p className="font-mono text-[9px] text-chalk-secondary uppercase leading-none">
-            {striker.shortName}*{' '}
-            <span className="text-chalk font-bold tabular-nums">
-              {strikerStats?.runs ?? 0} ({strikerStats?.balls ?? 0})
-            </span>
-          </p>
-        </div>
 
         {/* Phase-specific compact center overlays */}
         {matchState.phase === 'TOSS' && (
@@ -382,7 +379,7 @@ export function LiveMatchScreen() {
           </div>
         )}
 
-        {matchState.phase === 'INNINGS_BREAK' && (
+        {matchState.phase === 'INNINGS_BREAK' && currentInnings && (
           <div
             data-testid="innings-break-overlay"
             className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#060d12]/78 backdrop-blur-sm"
@@ -513,7 +510,7 @@ export function LiveMatchScreen() {
       </div>
 
       {/* ZONE C: Bottom ~35% Pro Control Deck */}
-      {matchState.phase === 'AWAIT_BOWL' && isUserBowling && (
+      {!passDeviceCurtain?.visible && currentInnings && matchState.phase === 'AWAIT_BOWL' && isUserBowling && (
         <BowlingProDeck
           bowler={bowler}
           bowlerStamina={bowlerStats?.stamina ?? 100}
@@ -531,7 +528,7 @@ export function LiveMatchScreen() {
         />
       )}
 
-      {matchState.phase === 'AWAIT_BAT' && isUserBatting && (
+      {!passDeviceCurtain?.visible && currentInnings && matchState.phase === 'AWAIT_BAT' && isUserBatting && (
         <BattingProDeck
           striker={striker}
           confidence={strikerStats?.confidence ?? 35}
@@ -548,7 +545,7 @@ export function LiveMatchScreen() {
         />
       )}
 
-      {matchState.phase === 'SELECT_BOWLER' && isUserBowling && (
+      {currentInnings && matchState.phase === 'SELECT_BOWLER' && isUserBowling && (
         <section
           data-testid="select-bowler-deck"
           className="shrink-0 bg-broadcast-900 border-t border-broadcast-700 p-3 pb-safe max-h-[260px] overflow-y-auto scrollbar-thin"
@@ -581,7 +578,7 @@ export function LiveMatchScreen() {
         </section>
       )}
 
-      {matchState.phase === 'SELECT_BATTER' && isUserBatting && (
+      {currentInnings && matchState.phase === 'SELECT_BATTER' && isUserBatting && (
         <section
           data-testid="select-batter-deck"
           className="shrink-0 bg-broadcast-900 border-t border-broadcast-700 p-3 pb-safe max-h-[260px] overflow-y-auto scrollbar-thin"
@@ -648,18 +645,20 @@ export function LiveMatchScreen() {
         onDismissComplete={() => setDrsStage('IDLE')}
       />
 
-      <FieldEditorModal
-        open={fieldEditorOpen}
-        stadiumId={matchState.config.stadiumId}
-        isPowerplay={powerplayActive}
-        strikerHand={striker.battingHand}
-        bowlingSide={currentInnings.bowlingSide}
-        activePreset={currentInnings.activeFieldPreset}
-        activeCoords={currentInnings.activeFieldCoords}
-        strikerStats={strikerStats}
-        onApplyField={handleApplyField}
-        onClose={() => setFieldEditorOpen(false)}
-      />
+      {currentInnings && (
+        <FieldEditorModal
+          open={fieldEditorOpen}
+          stadiumId={matchState.config.stadiumId}
+          isPowerplay={powerplayActive}
+          strikerHand={striker.battingHand}
+          bowlingSide={currentInnings.bowlingSide}
+          activePreset={currentInnings.activeFieldPreset}
+          activeCoords={currentInnings.activeFieldCoords}
+          strikerStats={strikerStats}
+          onApplyField={handleApplyField}
+          onClose={() => setFieldEditorOpen(false)}
+        />
+      )}
 
       <AnalyticsModal
         open={analyticsOpen}

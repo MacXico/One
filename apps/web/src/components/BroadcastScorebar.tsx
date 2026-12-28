@@ -32,6 +32,70 @@ export function BroadcastScorebar({
   const updateSettings = useProfileStore((s) => s.updateSettings);
   const [showShineTooltip, setShowShineTooltip] = useState(false);
 
+  if (matchState.innings.length === 0) {
+    const homeCode = getTeamCode(matchState.config.homeTeam.name);
+    const awayCode = getTeamCode(matchState.config.awayTeam.name);
+    const formatLabel =
+      matchState.config.format === 'SUPER_OVER'
+        ? 'SUPER OVER'
+        : matchState.config.format === 'FIVE_OVER'
+          ? '5-OVER MATCH'
+          : 'T20 MATCH';
+    return (
+      <header
+        data-testid="broadcast-scorebar"
+        className="shrink-0 w-full bg-scrim-scorebar backdrop-blur-md border-b border-broadcast-700 shadow-scorebug pt-safe z-30 relative"
+      >
+        <div className="h-[46px] flex items-center justify-between pr-1.5 gap-2">
+          <div className="flex items-center gap-2 min-w-0 h-full">
+            <div className="w-1.5 h-full shrink-0 bg-willow-gold" />
+            <div className="flex flex-col justify-center min-w-0">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display font-bold text-[19px] tracking-[0.04em] text-chalk uppercase leading-none">
+                  {homeCode} <span className="text-chalk-dim text-[13px]">VS</span> {awayCode}
+                </span>
+                <span className="rounded-chip bg-willow-gold-muted border border-willow-gold/60 px-1.5 py-0.5 font-mono text-[9px] font-bold text-willow-gold uppercase leading-none">
+                  TOSS
+                </span>
+              </div>
+              <span className="font-mono font-semibold text-[9px] tracking-[0.06em] text-chalk-dim uppercase leading-none mt-0.5">
+                {formatLabel}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => void updateSettings({ sfxEnabled: !sfxEnabled })}
+              data-testid="btn-toggle-audio"
+              aria-label={sfxEnabled ? 'Mute Audio' : 'Unmute Audio'}
+              className="btn-detent flex h-8 w-8 items-center justify-center rounded-control text-chalk-secondary hover:bg-broadcast-800 hover:text-chalk"
+            >
+              {sfxEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4 text-out-scarlet-text" />}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              data-testid="btn-match-menu"
+              aria-label="Match Menu"
+              className="btn-detent flex h-8 w-8 items-center justify-center rounded-control text-chalk-secondary hover:bg-broadcast-800 hover:text-chalk"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="h-[30px] px-2.5 flex items-center justify-between gap-2 bg-[#0d1b24] border-t border-white/5">
+          <span className="font-mono text-[9px] font-semibold text-chalk-muted uppercase tracking-[0.06em]">
+            PRE-MATCH COIN TOSS
+          </span>
+          <span className="font-mono text-[9px] text-willow-gold uppercase font-bold">
+            {matchState.config.timeOfDay.replace(/_/g, ' ')}
+          </span>
+        </div>
+      </header>
+    );
+  }
+
   const innings = getCurrentInnings(matchState);
   const battingTeam = getBattingTeam(matchState);
   const bowler = getCurrentBowler(matchState);
@@ -98,18 +162,18 @@ export function BroadcastScorebar({
                 ({formatOvers(innings.legalBalls)})
               </span>
             </div>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="font-mono font-semibold text-[10px] tracking-[0.04em] text-chalk-dim tabular-nums leading-none">
+            <div className="flex items-center gap-1.5 mt-0.5 whitespace-nowrap overflow-hidden">
+              <span className="font-mono font-semibold text-[9px] tracking-[0.02em] text-chalk-dim tabular-nums leading-none shrink-0">
                 CRR {crr.toFixed(2)}
               </span>
               {runsNeeded !== null && innings.targetRuns !== null ? (
-                <span className="font-mono font-semibold text-[10px] tracking-[0.04em] text-willow-gold tabular-nums leading-none">
-                  TGT {innings.targetRuns} • NEED {runsNeeded}/{ballsLeft}
+                <span className="font-mono font-semibold text-[9px] tracking-[0.02em] text-willow-gold tabular-nums leading-none truncate">
+                  T{innings.targetRuns}·N{runsNeeded}/{ballsLeft}
                   {rrr !== null ? ` (${rrr.toFixed(1)})` : ''}
                 </span>
               ) : (
-                <span className="font-mono font-semibold text-[10px] tracking-[0.05em] text-chalk-dim uppercase leading-none">
-                  {innings.isSuperOver ? 'SUPER OVER' : `${Math.round(innings.maxBalls / 6)} OV`}
+                <span className="font-mono font-semibold text-[9px] tracking-[0.04em] text-chalk-dim uppercase leading-none shrink-0">
+                  {innings.isSuperOver ? 'SUPER OV' : `${Math.round(innings.maxBalls / 6)} OV`}
                 </span>
               )}
             </div>

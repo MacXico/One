@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import {
   formatOvers,
@@ -22,12 +22,19 @@ export function AnalyticsModal({ open, matchState, onClose }: AnalyticsModalProp
   const [wagonFilter, setWagonFilter] = useState<'ALL' | 'BOUNDARIES'>('ALL');
   const [pitchViewMode, setPitchViewMode] = useState<'TOP' | 'BEEHIVE'>('TOP');
 
-  const safeIdx = Math.min(selectedInnIdx, matchState.innings.length - 1);
-  const innings: InningsState = matchState.innings[safeIdx] ?? matchState.innings[0]!;
+  useEffect(() => {
+    if (open) {
+      setSelectedInnIdx(Math.max(0, Math.min(matchState.currentInningsIndex, matchState.innings.length - 1)));
+    }
+  }, [open, matchState.currentInningsIndex, matchState.innings.length]);
+
+  const safeIdx = Math.max(0, Math.min(selectedInnIdx, matchState.innings.length - 1));
+  const innings: InningsState | undefined = matchState.innings[safeIdx] ?? matchState.innings[0];
   const stadium = getStadiumById(matchState.config.stadiumId);
   const palette = STADIUM_PREVIEW_PALETTES[matchState.config.stadiumId];
 
   const wagonShots = useMemo(() => {
+    if (!innings) return [];
     const out: Array<{ angleDeg: number; distanceM: number; runs: number; isBoundary: boolean }> = [];
     for (const stats of Object.values(innings.batterStats)) {
       for (const shot of stats.wagonWheel) {
@@ -38,7 +45,7 @@ export function AnalyticsModal({ open, matchState, onClose }: AnalyticsModalProp
     return out;
   }, [innings, wagonFilter]);
 
-  if (!open) return null;
+  if (!open || !innings) return null;
 
   const inn1 = matchState.innings[0];
   const inn2 = matchState.innings[1];

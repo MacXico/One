@@ -79,7 +79,10 @@ class PassAndPlayTransport implements MatchTransport {
 
   constructor(options: LocalTransportOptions) {
     this.state = createMatchState(options.config, new Date().toISOString());
-    this.activeSide = options.localSide ?? this.state.tossWinner;
+    this.activeSide =
+      this.state.phase === 'TOSS'
+        ? this.state.tossWinner
+        : (options.localSide ?? this.state.tossWinner);
   }
 
   public get localSide(): TeamSide {

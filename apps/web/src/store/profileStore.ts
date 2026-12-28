@@ -441,20 +441,8 @@ export const useProfileStore = create<ProfileStoreState>((set, get) => ({
 
     const nextRoundIndex = current.currentRoundIndex + 1;
     if (nextRoundIndex >= 4) {
-      const champCrate: PendingCrate = {
-        crateId: `cup-${current.tournamentId}-${Date.now()}`,
-        crateType: 'CHAMPIONSHIP',
-        sourceLabel: 'Knockout Cup Champion',
-        earnedAtIso: nowIso,
-      };
-      let nextProfile: UserProfile = {
-        ...get().profile,
-        championshipCupsWon: get().profile.championshipCupsWon + 1,
-        pendingCrates: [champCrate, ...get().profile.pendingCrates],
-        updatedAtIso: nowIso,
-      };
-      nextProfile = syncUnlocks(nextProfile, nowIso);
-
+      // Championship crate and championshipCupsWon are awarded once by applyMatchRewards
+      // via recordMatchResult(tournamentCompletedWin: true) — avoid double-granting here.
       const nextTournament: TournamentState = {
         ...current,
         matches,
@@ -464,8 +452,8 @@ export const useProfileStore = create<ProfileStoreState>((set, get) => ({
         updatedAtIso: nowIso,
       };
 
-      set({ profile: nextProfile, tournament: nextTournament });
-      await Promise.all([persistProfile(nextProfile), persistTournament(nextTournament)]);
+      set({ tournament: nextTournament });
+      await persistTournament(nextTournament);
     } else {
       const nextTournament: TournamentState = {
         ...current,

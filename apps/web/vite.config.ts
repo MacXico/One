@@ -13,7 +13,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg'],
+      includeAssets: [],
       manifest: {
         name: 'PitchCraft Cricket',
         short_name: 'PitchCraft',
@@ -34,6 +34,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['icon.svg'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/health/, /^\/socket\.io\//],
         runtimeCaching: [

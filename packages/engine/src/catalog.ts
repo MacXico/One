@@ -997,7 +997,7 @@ export const BAT_CATALOG: readonly BatDefinition[] = [
     baseBonus: { sweetSpotPct: 0, powerPct: 0, loftControlPct: 0, edgeProtectionPct: 0 },
     perLevelBonus: { sweetSpotPct: 1.2, powerPct: 1.1, loftControlPct: 1.0, edgeProtectionPct: 1.1 },
     woodColorHex: '#c9a66b',
-    gripLv5ColorHex: '#2dd4bf',
+    gripLv5ColorHex: '#c93832',
     trailLv10ColorHex: '#f59e0b',
   },
   {
@@ -1062,7 +1062,7 @@ export const STADIUM_CATALOG: readonly StadiumDefinition[] = [
     pitchType: 'BALANCED',
     straightBoundaryM: 62,
     squareBoundaryM: 58,
-    altitudeCarryPct: 1,
+    altitudeCarryPct: 0,
     humiditySwingPct: 10,
     roughWearRate: 1.0,
     dewFactorSecondInnings: 0.85,

@@ -39,8 +39,16 @@ interface SocketLike {
 }
 
 export function createOnlineSocket(serverUrl?: string): Socket {
-  const baseUrl = serverUrl && serverUrl.trim().length > 0 ? serverUrl.trim() : undefined;
-  return io(baseUrl, {
+  const envUrl =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SERVER_URL;
+  const candidate =
+    serverUrl && serverUrl.trim().length > 0
+      ? serverUrl.trim()
+      : envUrl && envUrl.trim().length > 0
+        ? envUrl.trim()
+        : undefined;
+  return io(candidate, {
     transports: ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: Infinity,

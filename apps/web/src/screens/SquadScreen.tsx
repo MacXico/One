@@ -112,7 +112,7 @@ export function SquadScreen() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 gap-1.5 max-h-[210px] overflow-y-auto scrollbar-thin pr-0.5">
+          <div className="grid grid-cols-1 gap-1.5 max-h-[228px] overflow-y-auto scrollbar-thin pr-0.5">
             {profile.squad.map((slot, idx) => {
               const card = PLAYER_CATALOG.find((c) => c.id === slot.playerId);
               if (!card) return null;

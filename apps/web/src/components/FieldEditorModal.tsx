@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Eye, RotateCcw, Save, X } from 'lucide-react';
 import {
   CLOSE_CATCH_RADIUS_M,
@@ -81,6 +81,14 @@ export function FieldEditorModal({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const dragStartCoordsRef = useRef<FielderCoord[] | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectedPreset(activePreset);
+    setCoords(activeCoords.map((c) => ({ ...c })));
+    setSnapMessage(null);
+    setSavedNotice(null);
+  }, [open, activePreset, activeCoords]);
 
   const stadium = useMemo(() => getStadiumById(stadiumId), [stadiumId]);
   const palette = STADIUM_PREVIEW_PALETTES[stadiumId];
@@ -385,7 +393,13 @@ export function FieldEditorModal({
               {coords.map((f, idx) => {
                 const pos = worldToSvg(f.x, f.y);
                 const isActive = draggingId === f.id;
-                const shortCode = f.label.slice(0, 2).toUpperCase();
+                const words = f.label.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+                const shortCode =
+                  words.length >= 3
+                    ? (words[0]![0]! + words[1]![0]! + words[2]![0]!).toUpperCase()
+                    : words.length === 2
+                      ? (words[0]![0]! + words[1]![0]!).toUpperCase()
+                      : f.label.slice(0, 3).toUpperCase();
                 return (
                   <g
                     key={f.id}

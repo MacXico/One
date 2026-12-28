@@ -87,7 +87,7 @@ export function MatchSetupScreen() {
 
       const transport =
         setupDefaults.playMode === 'PASS_AND_PLAY'
-          ? createPassAndPlayTransport({ config, localSide: 'HOME' })
+          ? createPassAndPlayTransport({ config })
           : createLocalAiTransport({ config, localSide: 'HOME' });
 
       await attachTransport(transport);

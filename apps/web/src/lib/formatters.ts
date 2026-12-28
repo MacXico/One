@@ -4,6 +4,7 @@ import {
   buildEqualizedTeamLineup,
   buildMatchPlayerSnapshot,
   getBatById,
+  getPlayerUpgradeCost,
   type AiDifficulty,
   type BatTierId,
   type BattingHand,
@@ -448,8 +449,7 @@ export function getPlayerOverallRating(stats: {
 }
 
 export function computeCardDuplicatesNeeded(currentLevel: number, rarity: PlayerRarity): number {
-  const mult = rarity === 'COMMON' ? 2 : rarity === 'RARE' ? 2 : 1;
-  return Math.max(1, Math.round(mult * currentLevel));
+  return getPlayerUpgradeCost(rarity, currentLevel).duplicatesRequired ?? 1;
 }
 
 export function encodeJsonBase64(obj: unknown): string {

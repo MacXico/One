@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
 import { useProfileStore } from './store/profileStore';
 import { useMatchStore } from './store/matchStore';
 import { HomeScreen } from './screens/HomeScreen';
@@ -15,12 +15,75 @@ import { StatusToast } from './components/StatusToast';
 import { PitchCraftMonogram } from './components/Icons';
 import { soundEngine } from './audio/soundEngine';
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class StageErrorBoundary extends Component<{ children: ReactNode; onRecover: () => void }, ErrorBoundaryState> {
+  override state: ErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, message: error.message || 'Unexpected render error.' };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[PitchCraft ErrorBoundary]', error, info.componentStack);
+  }
+
+  private handleReset = () => {
+    this.setState({ hasError: false, message: '' });
+    this.props.onRecover();
+  };
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          data-testid="error-boundary-fallback"
+          className="flex-1 flex flex-col items-center justify-center bg-broadcast-950 p-6 text-center gap-4"
+        >
+          <PitchCraftMonogram className="h-12 w-12" />
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-out-scarlet-text">
+            BROADCAST INTERRUPTED
+          </p>
+          <h1 className="font-display font-extrabold text-[26px] uppercase text-chalk leading-none">
+            SOMETHING WENT WRONG
+          </h1>
+          <p className="font-sans text-[12px] text-chalk-muted max-w-[300px]">
+            {this.state.message}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={this.handleReset}
+              className="btn-detent btn-gold h-11 px-5 rounded-control font-display font-bold text-[15px] uppercase"
+            >
+              RETURN HOME
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-detent btn-slate h-11 px-5 rounded-control font-display font-bold text-[15px] uppercase"
+            >
+              RELOAD APP
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   const hydrated = useProfileStore((s) => s.hydrated);
   const hydrate = useProfileStore((s) => s.hydrate);
   const lastCrateReward = useProfileStore((s) => s.lastCrateReward);
   const clearLastCrateReward = useProfileStore((s) => s.clearLastCrateReward);
   const activeScreen = useMatchStore((s) => s.activeScreen);
+  const setScreen = useMatchStore((s) => s.setScreen);
+  const resetMatch = useMatchStore((s) => s.resetMatch);
 
   useEffect(() => {
     void hydrate();
@@ -40,6 +103,11 @@ export function App() {
       window.removeEventListener('keydown', unlockOnce);
     };
   }, []);
+
+  const handleRecover = () => {
+    void resetMatch();
+    setScreen('HOME');
+  };
 
   return (
     <div className="stage-backdrop min-h-[100dvh] w-full flex items-center justify-center">
@@ -62,7 +130,7 @@ export function App() {
           </p>
           <p>Drag 360° shot wheel to thread exact gaps between fielders.</p>
           <p>Pair Front/Back/Step-Out footwork with pitch length for +22% timing window.</p>
-          <p>Reverse swing unlocks under 35% ball shine or after Over 13.</p>
+          <p>Reverse swing unlocks under 35% ball shine after Over 13 at 140+ kph.</p>
           <p className="font-mono text-[9px] text-umpire-green pt-1">
             100% FREE · EARN BY WINNING
           </p>
@@ -71,35 +139,37 @@ export function App() {
 
       {/* Main Mobile-First 390x844 / max-w-[440px] Stage */}
       <div className="app-stage" data-testid="app-stage">
-        {!hydrated ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-broadcast-950">
-            <PitchCraftMonogram className="h-14 w-14" />
-            <p className="font-display font-bold text-[18px] tracking-[0.1em] uppercase text-chalk">
-              PITCHCRAFT CRICKET
-            </p>
-            <p className="font-mono text-[10px] uppercase text-chalk-dim">
-              Loading IndexedDB Profile…
-            </p>
-          </div>
-        ) : activeScreen === 'HOME' ? (
-          <HomeScreen />
-        ) : activeScreen === 'SETUP' ? (
-          <MatchSetupScreen />
-        ) : activeScreen === 'MATCH' ? (
-          <LiveMatchScreen />
-        ) : activeScreen === 'SQUAD' ? (
-          <SquadScreen />
-        ) : activeScreen === 'BATS' ? (
-          <BatWorkshopScreen />
-        ) : activeScreen === 'STADIUMS' ? (
-          <StadiumsScreen />
-        ) : activeScreen === 'ARENA' ? (
-          <ArenaLobbyScreen />
-        ) : activeScreen === 'TOURNAMENT' ? (
-          <TournamentScreen />
-        ) : (
-          <LeaderboardScreen />
-        )}
+        <StageErrorBoundary onRecover={handleRecover}>
+          {!hydrated ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 bg-broadcast-950">
+              <PitchCraftMonogram className="h-14 w-14" />
+              <p className="font-display font-bold text-[18px] tracking-[0.1em] uppercase text-chalk">
+                PITCHCRAFT CRICKET
+              </p>
+              <p className="font-mono text-[10px] uppercase text-chalk-dim">
+                Loading IndexedDB Profile…
+              </p>
+            </div>
+          ) : activeScreen === 'HOME' ? (
+            <HomeScreen />
+          ) : activeScreen === 'SETUP' ? (
+            <MatchSetupScreen />
+          ) : activeScreen === 'MATCH' ? (
+            <LiveMatchScreen />
+          ) : activeScreen === 'SQUAD' ? (
+            <SquadScreen />
+          ) : activeScreen === 'BATS' ? (
+            <BatWorkshopScreen />
+          ) : activeScreen === 'STADIUMS' ? (
+            <StadiumsScreen />
+          ) : activeScreen === 'ARENA' ? (
+            <ArenaLobbyScreen />
+          ) : activeScreen === 'TOURNAMENT' ? (
+            <TournamentScreen />
+          ) : (
+            <LeaderboardScreen />
+          )}
+        </StageErrorBoundary>
 
         <CrateRevealModal reward={lastCrateReward} onClose={clearLastCrateReward} />
         <StatusToast />

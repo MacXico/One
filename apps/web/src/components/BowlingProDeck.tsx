@@ -70,8 +70,8 @@ export function BowlingProDeck({
 
   const reverseSwingUnlocked =
     isPace &&
-    (ballShine < BALL_AGING_CONSTANTS.reverseSwingMaxShine ||
-      overNumber >= BALL_AGING_CONSTANTS.t20ReverseSwingOverStart);
+    ballShine < BALL_AGING_CONSTANTS.reverseSwingMaxShine &&
+    overNumber >= BALL_AGING_CONSTANTS.t20ReverseSwingOverStart;
 
   useEffect(() => {
     if (!deliveries.includes(deliveryType)) {
