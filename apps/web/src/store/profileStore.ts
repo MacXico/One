@@ -59,28 +59,33 @@ interface PitchCraftDbSchema extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<PitchCraftDbSchema>> | null = null;
 
 async function getDb(): Promise<IDBPDatabase<PitchCraftDbSchema> | null> {
-  if (typeof indexedDB === 'undefined') return null;
-  if (!dbPromise) {
-    dbPromise = openDB<PitchCraftDbSchema>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains('profile')) {
-          db.createObjectStore('profile', { keyPath: 'id' });
-        }
-        if (!db.objectStoreNames.contains('matchHistory')) {
-          const store = db.createObjectStore('matchHistory', { keyPath: 'matchId' });
-          store.createIndex('byCompletedAt', 'completedAtIso');
-        }
-        if (!db.objectStoreNames.contains('tournament')) {
-          db.createObjectStore('tournament', { keyPath: 'id' });
-        }
-      },
-    }).catch(() => {
-      dbPromise = null;
-      return null as unknown as IDBPDatabase<PitchCraftDbSchema>;
-    });
+  try {
+    if (typeof indexedDB === 'undefined' || !indexedDB) return null;
+    if (!dbPromise) {
+      dbPromise = openDB<PitchCraftDbSchema>(DB_NAME, DB_VERSION, {
+        upgrade(db) {
+          if (!db.objectStoreNames.contains('profile')) {
+            db.createObjectStore('profile', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('matchHistory')) {
+            const store = db.createObjectStore('matchHistory', { keyPath: 'matchId' });
+            store.createIndex('byCompletedAt', 'completedAtIso');
+          }
+          if (!db.objectStoreNames.contains('tournament')) {
+            db.createObjectStore('tournament', { keyPath: 'id' });
+          }
+        },
+      }).catch(() => {
+        dbPromise = null;
+        return null as unknown as IDBPDatabase<PitchCraftDbSchema>;
+      });
+    }
+    const db = await dbPromise;
+    return db || null;
+  } catch {
+    dbPromise = null;
+    return null;
   }
-  const db = await dbPromise;
-  return db || null;
 }
 
 async function persistProfile(profile: UserProfile): Promise<void> {
@@ -214,7 +219,12 @@ export const useProfileStore = create<ProfileStoreState>((set, get) => ({
   lastCrateReward: null,
 
   async hydrate() {
-    const db = await getDb();
+    let db: IDBPDatabase<PitchCraftDbSchema> | null = null;
+    try {
+      db = await getDb();
+    } catch {
+      db = null;
+    }
     if (!db) {
       applyAudioAndHapticSettings(get().profile.settings);
       set({ hydrated: true });
