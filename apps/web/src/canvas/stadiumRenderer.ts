@@ -302,31 +302,93 @@ function drawCrowdDots(
   nightTorches: number,
   rowCount = 5
 ): void {
-  const stepX = 6.5;
   const rowH = h / rowCount;
-  const waveSpeed = 3.2 + excitement * 4.5;
+  const waveSpeed = 2.8 + excitement * 4.2;
 
+  ctx.save();
+  // Tiered concrete bowl depth gradient (darker low concourse shadows)
+  const tierShade = ctx.createLinearGradient(0, y, 0, y + h);
+  tierShade.addColorStop(0, 'rgba(6, 12, 18, 0.42)');
+  tierShade.addColorStop(0.5, 'rgba(6, 12, 18, 0.14)');
+  tierShade.addColorStop(1, 'rgba(6, 12, 18, 0.48)');
+  ctx.fillStyle = tierShade;
+  ctx.fillRect(x, y, w, h);
+
+  // Subtle vertical aisle stairways cutting across stands
+  ctx.fillStyle = 'rgba(200, 215, 224, 0.12)';
+  const aisleStep = Math.max(46, w / 7);
+  for (let ax = x + aisleStep * 0.5; ax < x + w - 10; ax += aisleStep) {
+    ctx.fillRect(ax - 2, y, 4, h);
+  }
+
+  // Soft crowd density base silhouettes (prevents empty-gap spreadsheet look)
   for (let r = 0; r < rowCount; r++) {
-    const ry = y + r * rowH + rowH * 0.55;
-    let idx = r * 73;
-    for (let cx = x + 3; cx < x + w - 2; cx += stepX) {
-      idx += 17;
-      const hash = ((Math.sin(idx * 12.9898) * 43758.5453) % 1 + 1) % 1;
-      const col = colors[Math.floor(hash * colors.length) % colors.length];
-      const wavePhase = Math.sin(cx * 0.045 - timeSec * waveSpeed + r * 0.4);
-      const bob = excitement > 0.1 ? Math.max(0, wavePhase) * excitement * 3.8 : Math.sin(timeSec * 2 + hash * 6) * 0.7;
+    const ry = y + r * rowH;
+    // Row step shadow line
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.fillRect(x, ry, w, Math.max(1, rowH * 0.22));
 
-      ctx.fillStyle = col;
-      ctx.fillRect(cx - 1.6, ry - 1.8 - bob, 3.2, 3.8);
+    const stepX = 5.4 + (r % 2) * 0.4;
+    const rowShift = (r % 2) * 2.6;
+    const headR = clamp(rowH * 0.22, 1.3, 2.3);
+    let idx = r * 97;
 
-      // Night phone-torch shimmer (especially World XI Dome)
-      if (nightTorches > 0.15 && hash > 0.88) {
-        const twinkle = 0.45 + 0.55 * Math.sin(timeSec * 5 + hash * 40);
-        ctx.fillStyle = `rgba(244, 247, 245, ${(nightTorches * twinkle * 0.85).toFixed(2)})`;
-        ctx.fillRect(cx - 0.8, ry - 2.6 - bob, 1.6, 1.6);
+    for (let cx = x + 2 + rowShift; cx < x + w - 2; cx += stepX) {
+      // Leave clean aisle gaps
+      if (((cx - x + aisleStep * 0.5) % aisleStep) < 5) continue;
+
+      idx += 19;
+      const hash = (((Math.sin(idx * 12.9898) * 43758.5453) % 1) + 1) % 1;
+      if (hash < 0.08) continue; // occasional empty seat for realism
+
+      const col = colors[Math.floor(hash * colors.length) % colors.length] ?? '#f4f7f5';
+      const wavePhase = Math.sin(cx * 0.04 - timeSec * waveSpeed + r * 0.45);
+      const bob =
+        excitement > 0.1
+          ? Math.max(0, wavePhase) * excitement * 3.4
+          : Math.sin(timeSec * 1.6 + hash * 6.28) * 0.45;
+      const sy = ry + rowH * 0.62 - bob;
+
+      // Shoulders (rounded capsule, dimmed slightly for back rows)
+      const alpha = 0.66 + (r / Math.max(1, rowCount)) * 0.28;
+      ctx.fillStyle = rgba(col, alpha);
+      ctx.beginPath();
+      ctx.ellipse(cx, sy + headR * 0.65, headR * 1.25, headR * 0.85, 0, Math.PI, 0);
+      ctx.fill();
+
+      // Head silhouette
+      ctx.fillStyle = rgba(mixHexColor(col, '#e2c2a2', 0.35), alpha * 0.92);
+      ctx.beginPath();
+      ctx.arc(cx, sy - headR * 0.25, headR * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Occasional waving supporter flag on excitement
+      if (excitement > 0.2 && hash > 0.94) {
+        const sway = Math.sin(timeSec * 9 + idx) * 3.5;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(cx, sy - 1);
+        ctx.lineTo(cx + sway + 4, sy - 7);
+        ctx.lineTo(cx + sway - 1, sy - 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Warm phone-torch shimmer at night
+      if (nightTorches > 0.15 && hash > 0.9) {
+        const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * 4.2 + hash * 37));
+        ctx.fillStyle = `rgba(255, 248, 224, ${(nightTorches * twinkle * 0.8).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx, sy - headR * 0.8, 1.3, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
   }
+
+  // Front safety railing bar along concourse edge
+  ctx.fillStyle = 'rgba(220, 232, 240, 0.22)';
+  ctx.fillRect(x, y + h - 1.5, w, 1.5);
+  ctx.restore();
 }
 
 function drawJumbotron(
@@ -343,53 +405,78 @@ function drawJumbotron(
 ): void {
   const x = cx - width * 0.5;
   const accent = accentOverride ?? palette.jumbotronAccent;
+  const isEvent = headline.includes('!') || headline.includes('OUT') || headline.includes('DRS');
 
   ctx.save();
-  // Support pylons underneath board
-  ctx.fillStyle = '#0c161f';
-  ctx.fillRect(x + width * 0.16, topY + height, 4, 16);
-  ctx.fillRect(x + width * 0.84 - 4, topY + height, 4, 16);
-
-  // Outer housing tailored per stadium
+  // Diagonal steel gantry truss pylons
+  ctx.strokeStyle = '#182632';
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
-  ctx.roundRect(x - 3, topY - 3, width + 6, height + 6, stadiumId === 'LONDON_PAVILION' ? 3 : 5);
-  ctx.fillStyle = palette.jumbotronBg;
-  ctx.fill();
-  ctx.lineWidth = stadiumId === 'CHENNAI_FORTRESS' ? 2.4 : 1.6;
-  ctx.strokeStyle = palette.jumbotronBorder;
+  ctx.moveTo(x + width * 0.18, topY + height);
+  ctx.lineTo(x + width * 0.16, topY + height + 20);
+  ctx.moveTo(x + width * 0.82, topY + height);
+  ctx.lineTo(x + width * 0.84, topY + height + 20);
   ctx.stroke();
 
-  // Inner subtle LED screen grid backdrop
+  // Soft ambient drop glow behind board
+  ctx.shadowColor = isEvent ? rgba(accent, 0.42) : 'rgba(0, 0, 0, 0.5)';
+  ctx.shadowBlur = isEvent ? 18 : 12;
+  ctx.shadowOffsetY = 4;
+
+  // Sleek metallic bevel outer frame
   ctx.beginPath();
-  ctx.roundRect(x, topY, width, height, 3);
+  ctx.roundRect(x - 3, topY - 3, width + 6, height + 6, stadiumId === 'LONDON_PAVILION' ? 4 : 7);
+  const frameGrad = ctx.createLinearGradient(x, topY - 3, x, topY + height + 3);
+  frameGrad.addColorStop(0, '#364d5e');
+  frameGrad.addColorStop(0.5, '#152430');
+  frameGrad.addColorStop(1, '#0b141c');
+  ctx.fillStyle = frameGrad;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = isEvent ? rgba(accent, 0.85) : 'rgba(244, 247, 245, 0.22)';
+  ctx.stroke();
+
+  // Inner deep LED matrix display
+  ctx.beginPath();
+  ctx.roundRect(x, topY, width, height, 4);
   const bg = ctx.createLinearGradient(x, topY, x, topY + height);
-  bg.addColorStop(0, '#071117');
-  bg.addColorStop(1, '#10212d');
+  bg.addColorStop(0, '#071219');
+  bg.addColorStop(0.55, '#0c1c27');
+  bg.addColorStop(1, '#061017');
   ctx.fillStyle = bg;
   ctx.fill();
 
-  // Crisp top chamfer accent bar
-  ctx.fillStyle = accent;
-  ctx.fillRect(x, topY, width, 2.5);
+  // Top subtle accent strip
+  ctx.fillStyle = rgba(accent, isEvent ? 1 : 0.78);
+  ctx.fillRect(x + 6, topY, width - 12, 2);
 
-  // Subtle scanlines
-  ctx.fillStyle = 'rgba(244, 247, 245, 0.035)';
-  for (let sy = topY + 5; sy < topY + height - 2; sy += 3) {
-    ctx.fillRect(x + 2, sy, width - 4, 1);
-  }
+  // Subtle diagonal glass reflection sheen
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, topY, width, height, 4);
+  ctx.clip();
+  const sheen = ctx.createLinearGradient(x, topY, x + width * 0.65, topY + height);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.01)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, topY, width, height);
+  ctx.restore();
 
-  // Headline text (Barlow Condensed bold italic)
-  const isEvent = headline.includes('!') || headline.includes('OUT') || headline.includes('DRS');
+  // Headline text (Barlow Condensed crisp)
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `${isEvent ? 'italic ' : ''}800 ${clamp(height * 0.48, 12, 22).toFixed(1)}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+  ctx.font = `${isEvent ? 'italic ' : ''}800 ${clamp(height * 0.5, 13, 24).toFixed(1)}px "Barlow Condensed", "Arial Narrow", sans-serif`;
   ctx.fillStyle = isEvent ? accent : '#f4f7f5';
-  ctx.fillText(headline, cx, topY + height * (subline ? 0.40 : 0.54), width - 10);
+  ctx.fillText(headline, cx, topY + height * (subline ? 0.4 : 0.54), width - 14);
 
   if (subline) {
-    ctx.font = `600 ${clamp(height * 0.24, 8, 10.5).toFixed(1)}px "JetBrains Mono", monospace`;
-    ctx.fillStyle = '#c8d3cf';
-    ctx.fillText(subline, cx, topY + height * 0.78, width - 10);
+    ctx.font = `600 ${clamp(height * 0.22, 7.5, 10).toFixed(1)}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = 'rgba(205, 220, 226, 0.85)';
+    ctx.fillText(subline, cx, topY + height * 0.78, width - 14);
   }
 
   // Himalayan timber-and-slate gable roofline accent
@@ -782,27 +869,41 @@ function renderStadiumArchitecture(
     }
   }
 
-  // ── Animated LED Perimeter Ribbon ─────────────────────────────────────────
-  const ribY = standBaseY - 9;
+  // ── Animated LED Perimeter Ribbon with soft glow bleed ────────────────────
+  const ribY = standBaseY - 10;
   ctx.fillStyle = palette.ledBase;
-  ctx.fillRect(0, ribY, w, 9);
-  const segW = 28;
-  const speed = stadium.id === 'CHENNAI_FORTRESS' ? 54 + crowdExcitement * 90 : 32 + crowdExcitement * 70;
+  ctx.fillRect(0, ribY, w, 10);
+  const segW = 36;
+  const speed = stadium.id === 'CHENNAI_FORTRESS' ? 50 + crowdExcitement * 86 : 28 + crowdExcitement * 64;
   const offset = (timeSec * speed) % (segW * 2);
+  const ledAlpha = lighting.nightFactor > 0.35 ? 0.92 : 0.7;
   for (let rx = -segW * 2; rx < w + segW * 2; rx += segW) {
     const isA = Math.floor((rx + segW * 100) / segW) % 2 === 0;
-    ctx.fillStyle = rgba(isA ? palette.ledAccentA : palette.ledAccentB, lighting.nightFactor > 0.4 ? 0.92 : 0.72);
-    ctx.fillRect(rx + offset, ribY + 2, segW * 0.62, 5);
+    const ledCol = isA ? palette.ledAccentA : palette.ledAccentB;
+    const lg = ctx.createLinearGradient(rx + offset, ribY, rx + offset + segW, ribY);
+    lg.addColorStop(0, rgba(ledCol, 0.08));
+    lg.addColorStop(0.5, rgba(ledCol, ledAlpha));
+    lg.addColorStop(1, rgba(ledCol, 0.08));
+    ctx.fillStyle = lg;
+    ctx.fillRect(rx + offset, ribY + 2, segW - 2, 6);
   }
+  // Soft turf bounce glow under LED board at dusk/night
+  const bleedGrad = ctx.createLinearGradient(0, standBaseY, 0, standBaseY + 14);
+  bleedGrad.addColorStop(0, rgba(palette.ledAccentA, 0.14 + lighting.nightFactor * 0.12));
+  bleedGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bleedGrad;
+  ctx.fillRect(0, standBaseY, w, 14);
 
-  // Sight screen behind striker/bowler straight boundary
+  // Sight screen behind straight boundary
   const ssW = clamp(w * 0.28, 72, 118);
   const ssH = 22;
   ctx.fillStyle = palette.sightScreen;
-  ctx.fillRect(w * 0.5 - ssW * 0.5, standBaseY - ssH + 2, ssW, ssH);
-  ctx.strokeStyle = 'rgba(244, 247, 245, 0.25)';
+  ctx.beginPath();
+  ctx.roundRect(w * 0.5 - ssW * 0.5, standBaseY - ssH + 2, ssW, ssH, [3, 3, 0, 0]);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(244, 247, 245, 0.18)';
   ctx.lineWidth = 1;
-  ctx.strokeRect(w * 0.5 - ssW * 0.5, standBaseY - ssH + 2, ssW, ssH);
+  ctx.stroke();
 
   // Subtle atmospheric coastal/dust haze band
   const hazeGrad = ctx.createLinearGradient(0, standTopY, 0, standBaseY + 26);
@@ -900,13 +1001,34 @@ export function renderStadiumScene(ctx: CanvasRenderingContext2D, opts: StadiumR
   const horizonY = getHorizonScreenY(basis);
   const turfTopY = clamp(horizonY + h * 0.082, 58, h * 0.615);
 
-  // ── 1. Outfield Turf Base (fills lower frame safely) ──────────────────────
+  // ── 1. Outfield Turf Base with broadcast stadium spotlight vignette ───────
   const turfGrad = ctx.createLinearGradient(0, turfTopY, 0, h);
-  turfGrad.addColorStop(0, mixHexColor(palette.turfDark, lighting.ambientTint, lighting.ambientAlpha * 0.45));
-  turfGrad.addColorStop(0.38, palette.turfLight);
-  turfGrad.addColorStop(1, palette.turfDark);
+  turfGrad.addColorStop(0, mixHexColor(palette.turfDark, lighting.ambientTint, lighting.ambientAlpha * 0.5));
+  turfGrad.addColorStop(0.42, palette.turfLight);
+  turfGrad.addColorStop(1, mixHexColor(palette.turfDark, '#081812', 0.22));
   ctx.fillStyle = turfGrad;
   ctx.fillRect(0, turfTopY - 2, w, h - turfTopY + 4);
+
+  const turfSpot = ctx.createRadialGradient(
+    w * 0.5,
+    turfTopY + (h - turfTopY) * 0.44,
+    w * 0.08,
+    w * 0.5,
+    turfTopY + (h - turfTopY) * 0.48,
+    Math.max(w, h) * 0.72
+  );
+  turfSpot.addColorStop(0, 'rgba(255, 250, 224, 0.14)');
+  turfSpot.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
+  turfSpot.addColorStop(1, 'rgba(5, 16, 12, 0.36)');
+  ctx.fillStyle = turfSpot;
+  ctx.fillRect(0, turfTopY - 2, w, h - turfTopY + 4);
+
+  // Soft perimeter AO shadow separating turf from stand base
+  const topEdgeShadow = ctx.createLinearGradient(0, turfTopY - 2, 0, turfTopY + 18);
+  topEdgeShadow.addColorStop(0, 'rgba(6, 14, 18, 0.38)');
+  topEdgeShadow.addColorStop(1, 'rgba(6, 14, 18, 0)');
+  ctx.fillStyle = topEdgeShadow;
+  ctx.fillRect(0, turfTopY - 2, w, 20);
 
   // ── 2. Mowed Outfield Stripes / Rings / Checker Pattern ───────────────────
   ctx.save();

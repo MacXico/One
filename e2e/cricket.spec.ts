@@ -472,7 +472,7 @@ test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
         if (await page.getByTestId('bowling-pro-deck').isVisible().catch(() => false)) {
           const actionBtn = page.getByTestId('bowl-action-btn');
           const txt = ((await actionBtn.textContent().catch(() => '')) ?? '').trim();
-          if (txt.includes('LOCK TARGET')) {
+          if (txt === 'BOWL' || txt.includes('LOCK TARGET')) {
             const yorker = page.getByTestId('delivery-yorker');
             if (await yorker.isVisible().catch(() => false)) await yorker.click();
           }

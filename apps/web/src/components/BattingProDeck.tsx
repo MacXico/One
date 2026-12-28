@@ -27,10 +27,10 @@ interface BattingProDeckProps {
   onSubmitBat: (input: BatInput) => void;
 }
 
-const FOOTWORK_OPTIONS: ReadonlyArray<{ id: FootworkChoice; label: string; short: string }> = [
-  { id: 'STEP_OUT', label: 'STEP OUT', short: 'STEP' },
-  { id: 'FRONT_FOOT', label: 'FRONT FOOT', short: 'FRONT' },
-  { id: 'BACK_FOOT', label: 'BACK FOOT', short: 'BACK' },
+const FOOTWORK_OPTIONS: ReadonlyArray<{ id: FootworkChoice; label: string }> = [
+  { id: 'FRONT_FOOT', label: 'Front' },
+  { id: 'BACK_FOOT', label: 'Back' },
+  { id: 'STEP_OUT', label: 'Charge' },
 ];
 
 const PACE_OPTIONS: ReadonlyArray<{
@@ -38,10 +38,10 @@ const PACE_OPTIONS: ReadonlyArray<{
   label: string;
   accent: string;
 }> = [
-  { id: 'DEFEND', label: 'DEFEND', accent: '#9db0ba' },
-  { id: 'TIMED_GROUND', label: 'GROUND', accent: '#22b561' },
-  { id: 'POWER_LOFT', label: 'LOFT', accent: '#e34d46' },
-  { id: 'UNORTHODOX_SPECIAL', label: 'SPECIAL', accent: '#e0a943' },
+  { id: 'DEFEND', label: 'Defend', accent: '#9db0ba' },
+  { id: 'TIMED_GROUND', label: 'Drive', accent: '#22b561' },
+  { id: 'POWER_LOFT', label: 'Loft', accent: '#e34d46' },
+  { id: 'UNORTHODOX_SPECIAL', label: 'Special', accent: '#e0a943' },
 ];
 
 export function BattingProDeck({
@@ -63,21 +63,19 @@ export function BattingProDeck({
   const [attemptedRuns, setAttemptedRuns] = useState<number>(1);
   const [triggerDive, setTriggerDive] = useState<boolean>(false);
   const [runPhaseMode, setRunPhaseMode] = useState<boolean>(false);
-  const [timingCursor, setTimingCursor] = useState<number>(0); // -1..1 oscillating
+  const [timingCursor, setTimingCursor] = useState<number>(0);
   const timingDirRef = useRef<1 | -1>(1);
   const wheelRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
 
   const specialUnlocked = isSpecialShotUnlocked(confidence, striker.activeTraitIds);
 
-  // If special gets locked again after confidence drop, revert smoothly
   useEffect(() => {
     if (shotPace === 'UNORTHODOX_SPECIAL' && !specialUnlocked) {
       setShotPace('TIMED_GROUND');
     }
   }, [shotPace, specialUnlocked]);
 
-  // Smooth oscillating timing needle simulating ball arrival meter
   useEffect(() => {
     if (disabled || submitting) return;
     let rafId = 0;
@@ -86,7 +84,7 @@ export function BattingProDeck({
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       setTimingCursor((prev) => {
-        let next = prev + timingDirRef.current * dt * 1.45;
+        let next = prev + timingDirRef.current * dt * 1.32;
         if (next >= 1) {
           next = 1;
           timingDirRef.current = -1;
@@ -102,13 +100,14 @@ export function BattingProDeck({
     return () => cancelAnimationFrame(rafId);
   }, [disabled, submitting]);
 
-  const fielderAngles = useMemo(() => {
-    return fieldCoords.map((f) => ({
-      id: f.id,
-      label: f.label,
-      angleDeg: ((Math.atan2(f.x, f.y) * 180) / Math.PI + 360) % 360,
-    }));
-  }, [fieldCoords]);
+  const fielderAngles = useMemo(
+    () =>
+      fieldCoords.map((f) => ({
+        id: f.id,
+        angleDeg: ((Math.atan2(f.x, f.y) * 180) / Math.PI + 360) % 360,
+      })),
+    [fieldCoords]
+  );
 
   const gapArcs = useMemo(() => {
     if (fielderAngles.length < 2) return [];
@@ -132,7 +131,6 @@ export function BattingProDeck({
     const cy = rect.top + rect.height / 2;
     const dx = clientX - cx;
     const dy = clientY - cy;
-    // Match broadcast wheel where 0° (straight down ground) is TOP (-y screen)
     const angle = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
     setShotAngleDeg(Math.round(angle));
   };
@@ -177,17 +175,8 @@ export function BattingProDeck({
   };
 
   const confPct = clamp(Math.round(confidence), 0, 100);
-  const confBarColor =
-    confPct >= 75
-      ? '#f5b942'
-      : confPct >= 65
-        ? '#e0a943'
-        : confPct >= 40
-          ? '#22b561'
-          : '#38bdf8';
-
+  const inSweetSpot = Math.abs(timingCursor) <= 0.24;
   const zoneLabel = getShotZoneLabel(shotAngleDeg, striker.battingHand);
-  const wheelSize = minimalHud ? 124 : 138;
   const cx = 75;
   const cy = 75;
   const ringR = 54;
@@ -208,81 +197,84 @@ export function BattingProDeck({
 
   const specialName =
     shotAngleDeg >= 135 && shotAngleDeg <= 225
-      ? 'DILSCOOP'
+      ? 'Dilscoop'
       : shotAngleDeg > 225 && shotAngleDeg < 305
         ? striker.battingHand === 'RHB'
-          ? 'REV SWEEP'
-          : 'UPPER CUT'
-        : 'HELICOPTER';
+          ? 'Rev Sweep'
+          : 'Upper Cut'
+        : 'Helicopter';
 
-  const footworkFeedbackColor =
+  const footworkRing =
     lastFootworkFeedback === 'SYNERGY'
-      ? 'border-l-umpire-green'
+      ? 'border-umpire-green/80'
       : lastFootworkFeedback === 'MISMATCH'
-        ? 'border-l-out-scarlet'
-        : 'border-l-hawkeye-cyan';
+        ? 'border-out-scarlet/80'
+        : 'border-willow-gold/70';
 
   return (
     <section
       data-testid="batting-pro-deck"
-      aria-label="Batting Pro Control Deck"
-      className="shrink-0 w-full bg-broadcast-900 border-t border-broadcast-700 px-3 pt-2 pb-safe flex flex-col gap-1.5 animate-deck-enter select-none"
+      aria-label="Batting Control Deck"
+      className="shrink-0 w-full bg-broadcast-900 border-t border-white/10 px-3 pt-2 pb-safe flex flex-col gap-2 animate-deck-enter select-none"
     >
-      {/* Top Confidence & Minimal HUD strip */}
+      {/* Top strip: Shot name + slim power bar + minimal toggle */}
       <div className="flex items-center justify-between gap-2 h-6">
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          <span className="font-mono text-[10px] font-bold tracking-[0.06em] text-chalk-muted uppercase shrink-0">
-            CONF {confPct}
+          <span className="font-display font-bold text-[15px] tracking-[0.04em] uppercase text-willow-gold whitespace-nowrap truncate">
+            {zoneLabel}
           </span>
-          <div className="relative flex-1 h-[6px] rounded-full bg-broadcast-950 overflow-hidden border border-white/5">
+          {!minimalHud && (
             <div
-              className="h-full transition-all duration-300"
-              style={{ width: `${confPct}%`, backgroundColor: confBarColor }}
-            />
-            <span
-              className="absolute inset-y-0 w-[1.5px] bg-chalk/60"
-              style={{ left: `${CONFIDENCE_CONSTANTS.specialUnlockThreshold}%` }}
-              title="65: Special Shot Unlock"
-            />
-            <span
-              className="absolute inset-y-0 w-[1.5px] bg-willow-gold"
-              style={{ left: `${CONFIDENCE_CONSTANTS.perfectBoostThreshold}%` }}
-              title="75: +15% Perfect Window"
-            />
-          </div>
-          {specialUnlocked ? (
-            <span className="font-mono text-[9px] font-bold text-willow-gold uppercase shrink-0">
-              SP READY
-            </span>
-          ) : isFreeHit ? (
-            <span className="font-mono text-[9px] font-bold text-floodlight uppercase shrink-0">
+              className="relative flex-1 max-w-[96px] h-[5px] rounded-full bg-broadcast-950 overflow-hidden"
+              title={`Batter confidence ${confPct}/100 (65 unlocks Special)`}
+            >
+              <div
+                className="h-full transition-all duration-300"
+                style={{
+                  width: `${confPct}%`,
+                  backgroundColor: confPct >= 65 ? '#e0a943' : '#22b561',
+                }}
+              />
+              <span
+                className="absolute inset-y-0 w-[1.5px] bg-chalk/60"
+                style={{ left: `${CONFIDENCE_CONSTANTS.specialUnlockThreshold}%` }}
+              />
+            </div>
+          )}
+          {isFreeHit && (
+            <span className="rounded-chip bg-floodlight text-broadcast-950 px-1.5 py-0.5 font-mono text-[8px] font-bold uppercase shrink-0">
               FREE HIT
             </span>
-          ) : null}
+          )}
         </div>
 
-        <button
-          type="button"
-          data-testid="toggle-minimal-hud-btn"
-          onClick={onToggleMinimalHud}
-          className={`btn-detent flex items-center gap-1 h-6 px-2 rounded-chip font-mono text-[9px] font-semibold uppercase tracking-[0.05em] border ${
-            minimalHud
-              ? 'bg-hawkeye-cyan text-broadcast-950 border-hawkeye-cyan'
-              : 'bg-broadcast-800 text-chalk-muted border-border-subtle hover:text-chalk'
-          }`}
-        >
-          {minimalHud ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-          MIN
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="open-run-dive-btn"
+            onClick={() => setRunPhaseMode((v) => !v)}
+            className="btn-detent h-6 px-2 rounded-chip bg-broadcast-800 border border-border-subtle font-sans text-[10px] font-semibold text-chalk-secondary hover:text-chalk"
+          >
+            Run{attemptedRuns > 1 ? ` ${attemptedRuns}` : ''}{triggerDive ? ' · Dive' : ''}
+          </button>
+          <button
+            type="button"
+            data-testid="toggle-minimal-hud-btn"
+            onClick={onToggleMinimalHud}
+            aria-label="Toggle minimal HUD"
+            className={`btn-detent flex items-center justify-center h-6 w-7 rounded-chip border ${
+              minimalHud
+                ? 'bg-hawkeye-cyan text-broadcast-950 border-hawkeye-cyan'
+                : 'bg-broadcast-800 text-chalk-muted border-border-subtle hover:text-chalk'
+            }`}
+          >
+            {minimalHud ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          </button>
+        </div>
       </div>
 
-      {/* Main controls OR Run & Dive quick bar */}
       {runPhaseMode ? (
-        <div className="py-2 flex flex-col gap-2">
-          <div className="flex items-center justify-between text-[11px] font-mono text-chalk-muted">
-            <span>RUNNING CALL & DIVE TRIGGER</span>
-            <span className="text-willow-gold font-bold">TARGET: {attemptedRuns} RUN(S)</span>
-          </div>
+        <div className="py-1.5 flex flex-col gap-2">
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
@@ -292,9 +284,9 @@ export function BattingProDeck({
                 setTriggerDive(false);
                 setRunPhaseMode(false);
               }}
-              className="btn-detent btn-slate h-16 rounded-control font-display font-bold text-[16px] uppercase tracking-[0.04em]"
+              className="btn-detent btn-slate h-16 rounded-panel font-display font-bold text-[17px] uppercase"
             >
-              STOP (0)
+              Hold (0)
             </button>
             <button
               type="button"
@@ -303,13 +295,13 @@ export function BattingProDeck({
                 setAttemptedRuns((r) => (r >= 3 ? 1 : r + 1));
                 void hapticSelection();
               }}
-              className="btn-detent btn-gold h-16 rounded-control flex flex-col items-center justify-center"
+              className="btn-detent btn-gold h-16 rounded-panel flex flex-col items-center justify-center"
             >
-              <span className="font-display font-extrabold text-[19px] leading-none uppercase">
-                RUN {attemptedRuns} → {attemptedRuns >= 3 ? 1 : attemptedRuns + 1}
+              <span className="font-display font-extrabold text-[20px] leading-none uppercase">
+                Call {attemptedRuns}
               </span>
-              <span className="font-mono text-[9px] font-bold uppercase mt-0.5">
-                TAP TO CALL
+              <span className="font-sans text-[10px] font-semibold mt-0.5">
+                Tap for more
               </span>
             </button>
             <button
@@ -319,63 +311,34 @@ export function BattingProDeck({
                 setTriggerDive((d) => !d);
                 void hapticImpact('MEDIUM');
               }}
-              className={`btn-detent h-16 rounded-control font-display font-extrabold text-[18px] uppercase tracking-[0.04em] border ${
+              className={`btn-detent h-16 rounded-panel font-display font-extrabold text-[18px] uppercase border ${
                 triggerDive
                   ? 'bg-hawkeye-cyan text-broadcast-950 border-chalk'
                   : 'bg-broadcast-800 text-hawkeye-cyan border-hawkeye-cyan/50'
               }`}
             >
-              {triggerDive ? 'DIVE ARMED' : 'DIVE!'}
+              {triggerDive ? 'Dive Ready' : 'Dive!'}
             </button>
           </div>
           <button
             type="button"
             onClick={() => setRunPhaseMode(false)}
-            className="btn-detent btn-slate h-9 rounded-control font-mono text-[11px] font-semibold uppercase"
+            className="btn-detent btn-slate h-9 rounded-chip font-sans text-[11px] font-semibold"
           >
-            BACK TO SHOT WHEEL
+            Done
           </button>
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-[92px_1fr_92px] items-center gap-1.5">
-            {/* Footwork vertical stack */}
-            <div className="flex flex-col gap-1.5">
-              {!minimalHud && (
-                <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-chalk-dim leading-none">
-                  FOOTWORK
-                </span>
-              )}
-              {FOOTWORK_OPTIONS.map((opt) => {
-                const active = footwork === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`footwork-${opt.id.toLowerCase()}`}
-                    onClick={() => {
-                      setFootwork(opt.id);
-                      void hapticSelection();
-                    }}
-                    className={`btn-detent h-[36px] rounded-control px-2 text-left flex items-center justify-between font-sans text-[10px] font-bold tracking-[0.04em] uppercase border border-l-[3px] ${
-                      active
-                        ? `bg-broadcast-700 text-chalk border-broadcast-600 ${footworkFeedbackColor}`
-                        : 'bg-broadcast-800/80 text-chalk-muted border-border-subtle border-l-transparent hover:text-chalk'
-                    }`}
-                  >
-                    <span>{minimalHud ? opt.short : opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 360° Continuous Shot Wheel */}
+          {/* Clean 2-Column Cockpit: Big Shot Pad | Big Swing Button + Timing Bar */}
+          <div className="grid grid-cols-[152px_1fr] items-center gap-3">
+            {/* Generous 360° Shot Pad */}
             <div className="flex items-center justify-center">
               <svg
                 ref={wheelRef}
                 viewBox="0 0 150 150"
-                width={wheelSize}
-                height={wheelSize}
+                width={minimalHud ? 132 : 148}
+                height={minimalHud ? 132 : 148}
                 data-testid="shot-wheel-360"
                 onPointerDown={handleWheelPointerDown}
                 onPointerMove={handleWheelPointerMove}
@@ -383,23 +346,23 @@ export function BattingProDeck({
                 onPointerCancel={handleWheelPointerUp}
                 className="touch-none cursor-crosshair shrink-0"
                 role="slider"
-                aria-label="360 degree continuous shot direction wheel"
+                aria-label="Drag to aim shot direction"
                 aria-valuemin={0}
                 aria-valuemax={359}
                 aria-valuenow={shotAngleDeg}
               >
+                {/* Lush radar turf disk */}
                 <circle
                   cx={cx}
                   cy={cy}
-                  r={ringR + 8}
-                  fill="#0a151c"
-                  fillOpacity={minimalHud ? 0.55 : 0.92}
-                  stroke={minimalHud ? 'rgba(49,83,106,0.4)' : '#31536a'}
+                  r={ringR + 10}
+                  fill="#0b1a23"
+                  stroke="#274759"
                   strokeWidth="1.5"
                 />
-                <circle cx={cx} cy={cy} r={ringR - 8} fill="#11222d" stroke="rgba(244,247,245,0.08)" strokeWidth="1" />
+                <circle cx={cx} cy={cy} r={ringR - 4} fill="#143a2b" fillOpacity="0.48" />
 
-                {/* Open gap arcs */}
+                {/* Open green scoring gap arcs */}
                 {!minimalHud &&
                   gapArcs.map((arc, i) => (
                     <path
@@ -407,32 +370,13 @@ export function BattingProDeck({
                       d={describeArc(arc.start, arc.end, ringR)}
                       fill="none"
                       stroke="#22b561"
-                      strokeOpacity="0.34"
-                      strokeWidth="6"
+                      strokeOpacity="0.52"
+                      strokeWidth="7"
                       strokeLinecap="round"
                     />
                   ))}
 
-                {/* 15° Compass ticks */}
-                {!minimalHud &&
-                  Array.from({ length: 24 }).map((_, idx) => {
-                    const a = (idx * 15 - 90) * (Math.PI / 180);
-                    const r0 = idx % 6 === 0 ? ringR - 14 : ringR - 10;
-                    const r1 = ringR - 8;
-                    return (
-                      <line
-                        key={idx}
-                        x1={cx + Math.cos(a) * r0}
-                        y1={cy + Math.sin(a) * r0}
-                        x2={cx + Math.cos(a) * r1}
-                        y2={cy + Math.sin(a) * r1}
-                        stroke={idx % 6 === 0 ? '#9db0ba' : '#31536a'}
-                        strokeWidth={idx % 6 === 0 ? 1.5 : 1}
-                      />
-                    );
-                  })}
-
-                {/* Live opposing fielder dots */}
+                {/* Opposing fielder dots */}
                 {!minimalHud &&
                   fielderAngles.map((f) => {
                     const rad = ((f.angleDeg - 90) * Math.PI) / 180;
@@ -441,121 +385,133 @@ export function BattingProDeck({
                         key={f.id}
                         cx={cx + Math.cos(rad) * (ringR + 1)}
                         cy={cy + Math.sin(rad) * (ringR + 1)}
-                        r="3"
+                        r="3.2"
                         fill="#e34d46"
                         stroke="#0a151c"
-                        strokeWidth="0.8"
+                        strokeWidth="1"
                       />
                     );
                   })}
 
-                {/* Cardinal labels */}
+                {/* Friendly compass hints */}
                 {!minimalHud && (
                   <>
-                    <text x={cx} y="11" textAnchor="middle" fill="#9db0ba" fontSize="8" fontFamily="JetBrains Mono" fontWeight="600">
-                      0° STR
+                    <text x={cx} y="12" textAnchor="middle" fill="#b4c6d0" fontSize="8" fontFamily="Inter, sans-serif" fontWeight="700">
+                      TOP
                     </text>
-                    <text x={cx} y="146" textAnchor="middle" fill="#7e94a0" fontSize="7.5" fontFamily="JetBrains Mono">
-                      180°
+                    <text x={cx} y="145" textAnchor="middle" fill="#7e94a0" fontSize="7.5" fontFamily="Inter, sans-serif" fontWeight="600">
+                      BACK
                     </text>
-                    <text x="142" y={cy + 3} textAnchor="end" fill="#7e94a0" fontSize="7.5" fontFamily="JetBrains Mono">
+                    <text x="144" y={cy + 3} textAnchor="end" fill="#9db0ba" fontSize="7.5" fontFamily="Inter, sans-serif" fontWeight="700">
                       {striker.battingHand === 'RHB' ? 'OFF' : 'LEG'}
                     </text>
-                    <text x="8" y={cy + 3} textAnchor="start" fill="#7e94a0" fontSize="7.5" fontFamily="JetBrains Mono">
+                    <text x="6" y={cy + 3} textAnchor="start" fill="#9db0ba" fontSize="7.5" fontFamily="Inter, sans-serif" fontWeight="700">
                       {striker.battingHand === 'RHB' ? 'LEG' : 'OFF'}
                     </text>
                   </>
                 )}
 
-                {/* Aim directional line & draggable puck */}
+                {/* Aim arrow & tactile draggable handle */}
                 <line
                   x1={cx}
                   y1={cy}
                   x2={hx}
                   y2={hy}
                   stroke="#e0a943"
-                  strokeWidth="2.5"
+                  strokeWidth="3"
                   strokeLinecap="round"
                 />
-                <circle cx={hx} cy={hy} r="10" fill="#e0a943" stroke="#0a151c" strokeWidth="2" />
-                <circle cx={hx} cy={hy} r="3" fill="#0a151c" />
+                <circle cx={hx} cy={hy} r="11" fill="#e0a943" stroke="#0a151c" strokeWidth="2.2" />
+                <circle cx={hx} cy={hy} r="3.5" fill="#0a151c" />
 
-                {/* Center degree readout */}
-                <circle cx={cx} cy={cy} r="22" fill="#0a151c" stroke="#244052" strokeWidth="1.5" />
+                {/* Clean center hub */}
+                <circle cx={cx} cy={cy} r="17" fill="#0a151c" stroke="#2c4f63" strokeWidth="1.5" />
                 <text
                   x={cx}
-                  y={cy + 4}
+                  y={cy + 3.5}
                   textAnchor="middle"
                   fill="#f4f7f5"
-                  fontSize="11"
-                  fontFamily="JetBrains Mono"
+                  fontSize="9.5"
+                  fontFamily="JetBrains Mono, monospace"
                   fontWeight="700"
                 >
-                  {String(shotAngleDeg).padStart(3, '0')}°
+                  {shotAngleDeg}°
                 </text>
               </svg>
             </div>
 
-            {/* Right telemetry & Play Shot trigger */}
-            <div className="flex flex-col gap-1.5 items-stretch">
-              {!minimalHud && (
-                <div className="rounded-chip bg-broadcast-950 border border-border-subtle px-2 py-1 text-center">
-                  <p className="font-mono text-[9px] text-chalk-dim uppercase leading-none">
-                    {striker.battingHand} • GAP
-                  </p>
-                  <p className="font-display font-bold text-[14px] text-willow-gold uppercase leading-tight truncate">
-                    {zoneLabel}
-                  </p>
+            {/* Right Action Cockpit */}
+            <div className="flex flex-col gap-2 min-w-0">
+              {/* Prominent Timing Bar */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] font-sans font-semibold px-0.5">
+                  <span className={inSweetSpot ? 'text-willow-gold' : 'text-chalk-muted'}>
+                    {inSweetSpot ? 'HIT NOW!' : 'Tap on gold'}
+                  </span>
+                  {lastTimingGrade && (
+                    <span className="font-mono text-[9px] text-chalk-dim uppercase">
+                      {lastTimingGrade.replace('_', ' ')}
+                    </span>
+                  )}
                 </div>
-              )}
-
-              {/* Timing bar */}
-              <div className="rounded-chip bg-broadcast-950 border border-border-subtle p-1.5">
-                <div className="relative h-2.5 w-full rounded-full bg-broadcast-800 overflow-hidden">
-                  <div className="absolute inset-y-0 left-[38%] right-[38%] bg-umpire-green/60" />
-                  <div className="absolute inset-y-0 left-[46%] right-[46%] bg-willow-gold" />
+                <div className="relative h-4 w-full rounded-full bg-broadcast-950 border border-white/10 overflow-hidden">
+                  <div className="absolute inset-y-0 left-[32%] right-[32%] bg-umpire-green/55" />
+                  <div className="absolute inset-y-0 left-[43%] right-[43%] bg-willow-gold" />
                   <div
-                    className="absolute top-0 bottom-0 w-[3px] bg-chalk rounded-full -translate-x-1/2"
+                    className="absolute top-0 bottom-0 w-[4px] bg-chalk rounded-full -translate-x-1/2 shadow-sm"
                     style={{ left: `${50 + timingCursor * 48}%` }}
                   />
                 </div>
-                {lastTimingGrade && !minimalHud && (
-                  <p className="mt-1 font-mono text-[8px] font-bold text-center text-chalk-muted uppercase truncate">
-                    {lastTimingGrade.replace('_', ' ')}
-                  </p>
-                )}
               </div>
 
+              {/* Primary Big SWING Button */}
               <button
                 type="button"
                 id="play-shot-btn"
                 data-testid="play-shot-btn"
                 disabled={disabled || submitting}
                 onClick={handlePlayShot}
-                className="btn-detent btn-gold h-[48px] rounded-control font-display font-extrabold text-[16px] tracking-[0.06em] uppercase flex items-center justify-center gap-1"
+                className={`btn-detent h-[58px] rounded-panel font-display font-extrabold text-[22px] tracking-[0.07em] uppercase flex items-center justify-center gap-1.5 shadow-panel transition-transform ${
+                  inSweetSpot ? 'btn-gold scale-[1.01]' : 'btn-gold'
+                }`}
               >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                {submitting ? 'LOCK…' : 'PLAY'}
+                <Play className="h-4 w-4 fill-current" />
+                {submitting ? 'SWINGING…' : 'SWING'}
               </button>
 
-              <button
-                type="button"
-                data-testid="open-run-dive-btn"
-                onClick={() => setRunPhaseMode(true)}
-                className="btn-detent btn-slate h-7 rounded-chip font-mono text-[9px] font-semibold uppercase tracking-[0.04em]"
-              >
-                RUN:{attemptedRuns}{triggerDive ? '+DIVE' : ''}
-              </button>
+              {/* Compact 1-word Footwork strip */}
+              <div className="grid grid-cols-3 gap-1">
+                {FOOTWORK_OPTIONS.map((opt) => {
+                  const active = footwork === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`footwork-${opt.id.toLowerCase()}`}
+                      onClick={() => {
+                        setFootwork(opt.id);
+                        void hapticSelection();
+                      }}
+                      className={`btn-detent h-8 rounded-chip font-sans text-[10px] font-bold border transition-colors ${
+                        active
+                          ? `bg-broadcast-700 text-chalk ${footworkRing}`
+                          : 'bg-broadcast-950/70 text-chalk-dim border-border-subtle hover:text-chalk'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Bottom 4 Shot-Pace Tiers */}
+          {/* Bottom Shot Style Row */}
           <div className="grid grid-cols-4 gap-1.5">
             {PACE_OPTIONS.map((opt) => {
               const isSpecial = opt.id === 'UNORTHODOX_SPECIAL';
               const locked = isSpecial && !specialUnlocked;
               const active = shotPace === opt.id;
-
               return (
                 <button
                   key={opt.id}
@@ -567,37 +523,30 @@ export function BattingProDeck({
                     setShotPace(opt.id);
                     void hapticSelection();
                   }}
-                  className={`btn-detent relative h-[40px] rounded-control px-1 flex flex-col items-center justify-center border transition-colors ${
+                  className={`btn-detent relative h-10 rounded-control px-1 flex items-center justify-center gap-1 border font-sans text-[11px] font-bold transition-colors ${
                     locked
-                      ? 'bg-broadcast-950/70 border-border-subtle text-chalk-disabled cursor-not-allowed'
+                      ? 'bg-broadcast-950/60 border-border-subtle text-chalk-disabled cursor-not-allowed'
                       : active
                         ? isSpecial
                           ? 'bg-willow-gold-muted border-willow-gold text-willow-gold'
-                          : 'bg-broadcast-700 border-chalk/30 text-chalk'
+                          : 'bg-broadcast-700 border-white/25 text-chalk'
                         : 'bg-broadcast-800 border-border-subtle text-chalk-muted hover:text-chalk'
                   }`}
                 >
                   {active && !locked && (
                     <span
-                      className="absolute bottom-0 inset-x-1.5 h-[2px] rounded-full"
+                      className="absolute bottom-0 inset-x-2 h-[2.5px] rounded-full"
                       style={{ backgroundColor: opt.accent }}
                     />
                   )}
-                  <span className="flex items-center gap-0.5 font-sans text-[10px] font-bold tracking-[0.03em] uppercase leading-none">
-                    {locked ? (
-                      <Lock className="h-2.5 w-2.5" />
-                    ) : opt.id === 'DEFEND' ? (
-                      <ShieldCheck className="h-2.5 w-2.5" />
-                    ) : isSpecial ? (
-                      <Zap className="h-2.5 w-2.5 text-willow-gold" />
-                    ) : null}
-                    {isSpecial && !locked ? specialName.slice(0, 8) : opt.label}
-                  </span>
-                  {locked && (
-                    <span className="font-mono text-[8px] text-chalk-dim mt-0.5 leading-none">
-                      65+ CONF
-                    </span>
-                  )}
+                  {locked ? (
+                    <Lock className="h-3 w-3 shrink-0" />
+                  ) : opt.id === 'DEFEND' ? (
+                    <ShieldCheck className="h-3 w-3 shrink-0" />
+                  ) : isSpecial ? (
+                    <Zap className="h-3 w-3 text-willow-gold shrink-0" />
+                  ) : null}
+                  <span className="truncate">{isSpecial && !locked ? specialName : opt.label}</span>
                 </button>
               );
             })}
