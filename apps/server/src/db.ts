@@ -365,15 +365,17 @@ export class PitchCraftDb {
         completedAt,
         payload.homePlayerId
       );
-      updateStmt.run(
-        awayEloAfter,
-        awayNewTrophies,
-        payload.winnerSide === 'AWAY' ? 1 : 0,
-        payload.winnerSide === 'HOME' ? 1 : 0,
-        payload.winnerSide === 'TIE' ? 1 : 0,
-        completedAt,
-        payload.awayPlayerId
-      );
+      if (payload.awayPlayerId !== payload.homePlayerId) {
+        updateStmt.run(
+          awayEloAfter,
+          awayNewTrophies,
+          payload.winnerSide === 'AWAY' ? 1 : 0,
+          payload.winnerSide === 'HOME' ? 1 : 0,
+          payload.winnerSide === 'TIE' ? 1 : 0,
+          completedAt,
+          payload.awayPlayerId
+        );
+      }
 
       this.db
         .prepare(
@@ -395,7 +397,7 @@ export class PitchCraftDb {
         );
 
       const historyStmt = this.db.prepare(
-        `INSERT INTO match_history (
+        `INSERT OR IGNORE INTO match_history (
           match_id, player_id, opponent_id, side, result,
           elo_before, elo_after, elo_delta, trophies_delta, format, completed_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -419,19 +421,21 @@ export class PitchCraftDb {
         payload.format,
         completedAt
       );
-      historyStmt.run(
-        payload.matchId,
-        payload.awayPlayerId,
-        payload.homePlayerId,
-        'AWAY',
-        awayResult,
-        awayRow.elo,
-        awayEloAfter,
-        awayEloAfter - awayRow.elo,
-        awayNewTrophies - awayRow.trophies,
-        payload.format,
-        completedAt
-      );
+      if (payload.awayPlayerId !== payload.homePlayerId) {
+        historyStmt.run(
+          payload.matchId,
+          payload.awayPlayerId,
+          payload.homePlayerId,
+          'AWAY',
+          awayResult,
+          awayRow.elo,
+          awayEloAfter,
+          awayEloAfter - awayRow.elo,
+          awayNewTrophies - awayRow.trophies,
+          payload.format,
+          completedAt
+        );
+      }
 
       return {
         alreadyRecorded: false,

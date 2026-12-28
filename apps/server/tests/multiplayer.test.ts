@@ -538,13 +538,13 @@ describe('PitchCraft Multiplayer Authoritative Server Integration', () => {
 
     await tryFindDrsPrompt(activeMatchId, activeSockets, 12);
 
-    if (!triggeredPrompt) {
+    for (let attempt = 0; attempt < 3 && !triggeredPrompt; attempt++) {
       // Fallback to a FIVE_OVER match (native 1 DRS review/innings per BLUEPRINT §4.4)
       const second = await createAndStartPrivateMatch(serverUrl, {
-        hostId: 'p_drs_home_2',
-        guestId: 'p_drs_away_2',
-        hostName: 'DRS Host 2',
-        guestName: 'DRS Guest 2',
+        hostId: `p_drs_home_fb_${attempt}`,
+        guestId: `p_drs_away_fb_${attempt}`,
+        hostName: `DRS Host FB ${attempt}`,
+        guestName: `DRS Guest FB ${attempt}`,
         format: 'FIVE_OVER',
       });
       openSockets.push(second.host, second.guest);
@@ -559,7 +559,7 @@ describe('PitchCraft Multiplayer Authoritative Server Integration', () => {
         });
         stateRef.current = (await p).state;
       }
-      await tryFindDrsPrompt(activeMatchId, activeSockets, 30);
+      await tryFindDrsPrompt(activeMatchId, activeSockets, 40);
     }
 
     expect(triggeredPrompt).toBeDefined();

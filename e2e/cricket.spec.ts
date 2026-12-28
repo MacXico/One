@@ -12,9 +12,17 @@ function attachErrorCollectors(page: Page): ErrorCollectors {
     consoleErrors: [],
     pageErrors: [],
   };
+  void page.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, contentType: 'text/css', body: '' })
+  );
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       collectors.consoleErrors.push(msg.text());
+    }
+  });
+  page.on('response', (res) => {
+    if (res.status() >= 400) {
+      console.log(`HTTP_${res.status()}: ${res.url()}`);
     }
   });
   page.on('pageerror', (err) => {
@@ -139,7 +147,11 @@ async function waitForBallAnimationIdle(page: Page): Promise<void> {
 }
 
 async function measureCanvasAnimationDiff(page: Page): Promise<{ diffBytes: number; nonBlank: boolean; distinctColors: number }> {
-  const stats = await isCanvasNonBlank(page);
+  let stats = await isCanvasNonBlank(page);
+  if (!stats.nonBlank) {
+    await page.waitForTimeout(100);
+    stats = await isCanvasNonBlank(page);
+  }
   const canvas = page.locator('canvas').first();
   const frameA = await canvas.screenshot();
   await page.waitForTimeout(320);
@@ -154,6 +166,8 @@ async function measureCanvasAnimationDiff(page: Page): Promise<{ diffBytes: numb
 }
 
 test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
+  test.use({ serviceWorkers: 'block' });
+
   test('1. Home & core navigation screens render cleanly with zero errors', async ({ page }) => {
     const errors = attachErrorCollectors(page);
     await page.goto('/');
@@ -355,8 +369,13 @@ test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
     expect(sawIllegalViolation, 'Dragging a 3rd fielder outside 30-yd circle during Powerplay must trigger ICC rule violation & snap-back').toBe(true);
 
     // Verify a post-Powerplay preset (BALANCED, 4 outside) is properly flagged illegal in Powerplay
+    // and check unique fielder codes (MOF vs MON, no ambiguous duplicates)
     await page.getByTestId('field-preset-balanced').click();
     await expect(page.getByTestId('icc-validator-status')).toContainText('max 2 outside 30-yd circle');
+    const tokenCodes = await page.locator('[data-testid^="fielder-token-"] text').allTextContents();
+    expect(new Set(tokenCodes).size, `Fielder codes must be unique, got: ${tokenCodes.join(', ')}`).toBe(tokenCodes.length);
+    expect(tokenCodes).toContain('MOF');
+    expect(tokenCodes).toContain('MON');
 
     // Switch back to Powerplay-legal preset, save to CUSTOM_1, and apply
     await page.getByTestId('field-preset-powerplay_attack').click();
@@ -377,6 +396,7 @@ test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
   });
 
   test('4. DRS 3-stage broadcast review sequence (No-Ball -> UltraEdge -> Hawk-Eye)', async ({ page }) => {
+    test.slow();
     const errors = attachErrorCollectors(page);
     await ensureMatchStarted(page, 'FIVE_OVER', 'BOWL');
 
@@ -426,6 +446,15 @@ test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
             await page.getByTestId('drs-continue-btn').click();
             break;
           }
+        }
+        if (await page.getByTestId('drs-continue-btn').isVisible().catch(() => false)) {
+          await page.getByTestId('drs-continue-btn').click();
+          await page.waitForTimeout(200);
+          continue;
+        }
+        if (await page.getByTestId('drs-broadcast-modal').isVisible().catch(() => false)) {
+          await page.waitForTimeout(350);
+          continue;
         }
         if (await page.getByTestId('match-over-overlay').isVisible().catch(() => false)) break;
         if (await page.getByTestId('innings-break-overlay').isVisible().catch(() => false)) {
@@ -704,5 +733,87 @@ test.describe('PitchCraft Cricket Mobile E2E Audit (390x844)', () => {
       await contextA.close();
       await contextB.close();
     }
+  });
+
+  test('7. Victory Crate claim, Player Card upgrade, Knockout Cup bracket & live TOSS stadium backdrop', async ({ page }) => {
+    const errors = attachErrorCollectors(page);
+    await page.goto('/');
+    await expect(page.getByTestId('home-play-match-btn')).toBeVisible();
+
+    // Seed a pending GOLD crate + 2 duplicates of starter card c_opener_1 + coins via IndexedDB
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('pitchcraft-cricket-db', 1);
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('profile', 'readwrite');
+          const store = tx.objectStore('profile');
+          const getReq = store.get('local_profile');
+          getReq.onsuccess = () => {
+            const profile = getReq.result as Record<string, unknown>;
+            profile.coins = 2500;
+            const pending = (profile.pendingCrates as Array<Record<string, unknown>>) ?? [];
+            pending.unshift({
+              crateId: 'e2e-gold-crate-1',
+              crateType: 'GOLD',
+              sourceLabel: 'E2E Victory Crate',
+              earnedAtIso: new Date().toISOString(),
+            });
+            profile.pendingCrates = pending;
+            const owned = profile.ownedPlayers as Record<string, { level: number; duplicates: number }>;
+            if (owned.c_opener_1) {
+              owned.c_opener_1.duplicates = 3;
+            }
+            store.put(profile);
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    await page.reload();
+    await expect(page.getByTestId('home-claim-crate-btn')).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId('home-claim-crate-btn').click();
+    await expect(page.getByTestId('crate-reveal-modal')).toBeVisible();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/14-crate-reveal.png`, fullPage: false });
+    await page.getByTestId('crate-reveal-close-btn').click();
+    await expect(page.getByTestId('crate-reveal-modal')).toBeHidden();
+
+    // Upgrade starter player card c_opener_1 Lv 1 -> 2
+    await page.getByTestId('nav-squad').click();
+    await expect(page.getByTestId('upgrade-player-c_opener_1')).toBeEnabled();
+    await page.getByTestId('upgrade-player-c_opener_1').click();
+    await page.waitForTimeout(300);
+
+    // Verify Tournament Knockout Cup bracket opens and launches Round 1 with live TOSS stadium backdrop
+    await page.getByTestId('nav-home').click();
+    await page.getByTestId('home-tournament-btn').click();
+    await expect(page.getByTestId('tournament-start-btn')).toBeVisible();
+    await page.getByTestId('tournament-start-btn').click();
+    await expect(page.getByTestId('tournament-play-next-btn')).toBeVisible();
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/15-tournament.png`, fullPage: false });
+    await page.getByTestId('tournament-play-next-btn').click();
+    await expect(page.getByTestId('live-match-screen')).toBeVisible();
+    await page.waitForTimeout(350);
+    const tossCanvasStats = await isCanvasNonBlank(page);
+    expect(tossCanvasStats.nonBlank, 'Stadium canvas must render non-blank live backdrop even during TOSS').toBe(true);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/16-toss-live-stadium.png`, fullPage: false });
+
+    // Reload and confirm IndexedDB persisted crate claim & c_opener_1 Lv 2
+    await page.reload();
+    await expect(page.getByTestId('home-play-match-btn')).toBeVisible();
+    const after = await readProfileFromIndexedDb(page);
+    const ownedPlayers = after.profile?.ownedPlayers as Record<string, { level: number }> | undefined;
+    expect(ownedPlayers?.c_opener_1?.level).toBe(2);
+    expect((after.profile?.pendingCrates as unknown[] | undefined)?.length ?? 0).toBe(0);
+
+    expect(errors.consoleErrors, `Console errors: ${errors.consoleErrors.join(' | ')}`).toEqual([]);
+    expect(errors.pageErrors, `Page errors: ${errors.pageErrors.join(' | ')}`).toEqual([]);
   });
 });

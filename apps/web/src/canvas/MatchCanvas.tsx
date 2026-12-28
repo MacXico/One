@@ -5,11 +5,13 @@ import {
   STRIKER_STUMPS_Y,
   getStadiumById,
   getPitchConfig,
+  getPresetFieldCoords,
   isPaceBowler,
   type BallEvent,
   type BowlInput,
   type DrsData,
   type DrsStage,
+  type InningsState,
   type MatchPlayerSnapshot,
   type MatchState,
   type TimedVec3,
@@ -295,6 +297,7 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
     const innings =
       props.matchState.innings[props.matchState.currentInningsIndex] ??
       props.matchState.innings[0];
+    if (!innings) return;
     const bowlingTeam =
       innings.bowlingSide === 'HOME'
         ? props.matchState.config.homeTeam
@@ -381,10 +384,42 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
 
       const p = propsRef.current;
       const { matchState } = p;
-      const innings =
+      const realInnings =
         matchState.innings[matchState.currentInningsIndex] ??
         matchState.innings[0];
-      if (!innings) return;
+      const isTossPreview = !realInnings;
+      const innings: InningsState = realInnings ?? {
+        inningsNumber: 1,
+        isSuperOver: matchState.config.format === 'SUPER_OVER',
+        battingSide: 'HOME',
+        bowlingSide: 'AWAY',
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        maxBalls: 6,
+        maxWickets: 2,
+        targetRuns: null,
+        ballShine: 100,
+        dewActive: false,
+        drsReviewsRemainingBatting: 0,
+        drsReviewsRemainingBowling: 0,
+        strikerId: matchState.config.homeTeam.players[0]!.cardId,
+        nonStrikerId: matchState.config.homeTeam.players[1]!.cardId,
+        currentBowlerId: matchState.config.awayTeam.players[0]!.cardId,
+        previousBowlerId: null,
+        freeHitNextBall: false,
+        activeFieldPreset: 'BALANCED',
+        activeFieldCoords: [...getPresetFieldCoords('BALANCED', 'RHB')],
+        batterStats: {},
+        bowlerStats: {},
+        roughPatches: [],
+        balls: [],
+        overRunsHistory: [],
+        overWicketsHistory: [],
+        fallOfWickets: [],
+        extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
+        ended: false,
+      };
 
       const stadium = getStadiumById(matchState.config.stadiumId);
       const pitch = getPitchConfig(matchState.config.pitchType);
@@ -441,8 +476,11 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
       let keeperWorldPos: Vec3 = { x: 0, y: isPacer ? -6.8 : -2.6, z: 0 };
       let ballWorldPos: Vec3 | null = null;
       let focusWorld: Vec3 | null = null;
-      let desiredCameraMode: DirectorCameraMode =
-        p.activeRole === 'BAT' ? 'DELIVERY_FOCUS' : 'BOWLER_RUNUP';
+      let desiredCameraMode: DirectorCameraMode = isTossPreview
+        ? 'STADIUM_SWEEP'
+        : p.activeRole === 'BAT'
+          ? 'DELIVERY_FOCUS'
+          : 'BOWLER_RUNUP';
 
       let bowlerClip: AnimationClip = isPacer ? PACER_IDLE_CLIP : SPINNER_IDLE_CLIP;
       let bowlerClipT = (timeSec / bowlerClip.durationSec) % 1;
@@ -453,15 +491,17 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
       let keeperClip: AnimationClip = KEEPER_CROUCH_CLIP;
       let keeperClipT = (timeSec / keeperClip.durationSec) % 1;
       let holdingBall = true;
-      let crowdExcitement = 0.08;
+      let crowdExcitement = isTossPreview ? 0.25 : 0.08;
       let ringProgress: number | null = p.timingRingProgress ?? null;
-      let showRing = p.showPitchTimingRing && Boolean(p.pendingBowlPreview?.pitchY !== undefined);
+      let showRing = !isTossPreview && p.showPitchTimingRing && Boolean(p.pendingBowlPreview?.pitchY !== undefined);
       let ringX = p.pendingBowlPreview?.pitchX ?? 0;
       let ringY = p.pendingBowlPreview?.pitchY ?? 5.5;
       let isTargetPreview = p.activeRole === 'BOWL';
-      let jumbotronHeadline = `${innings.runs}/${innings.wickets}`;
-      let jumbotronSubline = `OV ${formatOversShort(innings.legalBalls)}${innings.targetRuns ? ` • TGT ${innings.targetRuns}` : innings.freeHitNextBall ? ' • FREE HIT' : ''}`;
-      let jumbotronAccent: string | undefined;
+      let jumbotronHeadline = isTossPreview ? 'COIN TOSS' : `${innings.runs}/${innings.wickets}`;
+      let jumbotronSubline = isTossPreview
+        ? stadium.city.toUpperCase()
+        : `OV ${formatOversShort(innings.legalBalls)}${innings.targetRuns ? ` • TGT ${innings.targetRuns}` : innings.freeHitNextBall ? ' • FREE HIT' : ''}`;
+      let jumbotronAccent: string | undefined = isTossPreview ? '#e0a943' : undefined;
 
       if (pb && !drsActive) {
         pb.elapsedSec += simDt;

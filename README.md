@@ -127,7 +127,7 @@ Native packaging is configured in [`apps/web/capacitor.config.ts`](apps/web/capa
 - **App ID**: `com.pitchcraft.cricket`
 - **App Name**: `PitchCraft Cricket`
 - **Web Dir**: `dist`
-- **Status Bar**: Dark theme (`#0b141a`), `androidScheme: 'https'`
+- **Status Bar**: Dark theme (`#0a151c`), `androidScheme: 'https'`
 
 Haptics (`@capacitor/haptics`) and StatusBar (`@capacitor/status-bar`) calls are guarded at runtime for web browsers and PWAs.
 
@@ -154,23 +154,31 @@ npx cap open ios
 
 ---
 
-## Free Render Server Deployment (`apps/server`)
+## CI/CD & Hosting (`GitHub Actions`, `GitHub Pages`, `Render`)
 
-The realtime server ships with a multi-stage [`apps/server/Dockerfile`](apps/server/Dockerfile) (using `node:22-bookworm-slim` with `python3`, `make`, and `g++` to compile `better-sqlite3`) and a Render Blueprint at [`apps/server/render.yaml`](apps/server/render.yaml).
+### 1. GitHub Actions CI (`.github/workflows/ci.yml`)
+Every push and pull request to `main` automatically runs `npm ci`, `npm run typecheck`, `npm run build` (asserting `manifest.webmanifest`, `sw.js`, `icon-192.png`, and `icon-512.png`), and `npm run test` (engine, skeletal rig, transport, and Socket.io integration tests).
 
-### Deploy Steps
+### 2. GitHub Pages PWA Frontend (`.github/workflows/deploy-pages.yml`)
+Enable **Settings → Pages → Source: GitHub Actions** to publish the mobile-first PWA automatically from `main`:
+- Builds with `VITE_BASE_PATH=/<repo>/` so assets, manifest, and Service Worker resolve cleanly on GitHub Pages subpaths.
+- Optionally set repository variable `VITE_SERVER_URL` (e.g., `https://pitchcraft-cricket-server.onrender.com`) so Online 1v1 Socket.io connects automatically to your deployed server.
+
+### 3. Free Render Server Deployment (`render.yaml` & `apps/server`)
+
+The realtime server ships with a multi-stage [`apps/server/Dockerfile`](apps/server/Dockerfile) (using `node:22-bookworm-slim` with `python3`, `make`, and `g++` to compile `better-sqlite3`), a root [`render.yaml`](render.yaml) Blueprint, and [`apps/server/render.yaml`](apps/server/render.yaml).
+
+#### Deploy Steps
 1. Push this repository to GitHub/GitLab.
-2. In the **Render Dashboard**, choose **New → Blueprint** (or **New → Web Service → Docker**):
-   - Render looks for `render.yaml` at the repository root by default. Either point the Blueprint path to `apps/server/render.yaml`, or copy `apps/server/render.yaml` to the repo root.
-   - If creating a Docker Web Service manually, set:
-     - **Docker Context Directory**: `.` (monorepo root — required to build `@pitchcraft/engine` and `@pitchcraft/server`)
-     - **Dockerfile Path**: `apps/server/Dockerfile`
-     - **Health Check Path**: `/health`
+2. In the **Render Dashboard**, choose **New → Blueprint** (auto-detects root `render.yaml`) or **New → Web Service → Docker**:
+   - **Docker Context Directory**: `.` (monorepo root — required to build `@pitchcraft/engine` and `@pitchcraft/server`)
+   - **Dockerfile Path**: `apps/server/Dockerfile`
+   - **Health Check Path**: `/health`
 3. Configure environment variables:
    - `NODE_ENV`: `production`
    - `PORT`: `4000`
    - `DATABASE_PATH`: `/tmp/pitchcraft.sqlite` (free tier) or `/data/pitchcraft.sqlite` (when a persistent disk is mounted)
-   - `CLIENT_ORIGIN`: Your deployed PWA origin(s) for CORS (e.g., `https://your-pitchcraft-web.vercel.app`, or comma-separated list; defaults to permissive wildcard when unset/`*`)
+   - `CLIENT_ORIGIN`: Your deployed PWA origin(s) for CORS (e.g., `https://macxico.github.io`, or comma-separated list; defaults to permissive wildcard when unset/`*`)
 4. To test the container locally from the monorepo root:
    ```bash
    docker build -f apps/server/Dockerfile -t pitchcraft-server .
@@ -186,6 +194,7 @@ The realtime server ships with a multi-stage [`apps/server/Dockerfile`](apps/ser
 ## Documentation
 
 - [BLUEPRINT.md](BLUEPRINT.md) — Binding product & engineering specification
+- [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md) — Level 7 QA gate scorecard & visual audit
 - [docs/PRODUCTION_MATRIX.md](docs/PRODUCTION_MATRIX.md) — Complete requirement traceability, checklists & risk register
 - [docs/CTO_ARCHITECTURE.md](docs/CTO_ARCHITECTURE.md) — System architecture & interface contracts
 - [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) — Visual design tokens & mobile layout system

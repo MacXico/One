@@ -321,10 +321,10 @@ export function BowlingProDeck({
                 />
                 <text
                   x={clamp(50 + (weakZone.x / 1.35) * 42, 30, 70)}
-                  y={clamp(12 + (weakZone.y / 11.5) * 144 + 2, 26, 148)}
+                  y={clamp(12 + (weakZone.y / 11.5) * 144 - 13, 12, 130)}
                   textAnchor="middle"
-                  fill="#f4f7f5"
-                  fontSize="6"
+                  fill="#38bdf8"
+                  fontSize="5.8"
                   fontFamily="JetBrains Mono"
                   fontWeight="700"
                 >

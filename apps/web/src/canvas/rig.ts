@@ -551,7 +551,7 @@ function drawTorso(
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = rgba('#f4f7f5', appearance.showBackNumber ? 0.9 : 0.72);
-      ctx.fillText(String(appearance.jerseyNumber), (chest.x + spine.x) * 0.5, (chest.y + spine.y) * 0.52);
+      ctx.fillText(String(appearance.jerseyNumber), (chest.x + spine.x) * 0.5, chest.y + (spine.y - chest.y) * 0.32);
       ctx.restore();
     }
   } else {

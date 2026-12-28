@@ -32,11 +32,11 @@ interface AiProfile {
 
 const AI_PROFILES: Record<AiDifficulty, AiProfile> = {
   ROOKIE: {
-    timingNoiseMs: 42,
-    releaseNoise: 0.42,
-    accuracyBias: 0.35,
+    timingNoiseMs: 68,
+    releaseNoise: 0.52,
+    accuracyBias: 0.25,
     reviewAccuracy: 0.48,
-    fieldAdaptation: 0.25,
+    fieldAdaptation: 0.2,
   },
   CLUB: {
     timingNoiseMs: 26,
@@ -315,11 +315,13 @@ export function chooseAiBatInput(
   if (specialUnlocked && requiredRate > 11 && rng.chance(profile.fieldAdaptation * 0.45)) {
     shotPace = 'UNORTHODOX_SPECIAL';
   } else if (inn.freeHitNextBall || requiredRate >= 10.5 || ballsRemaining <= 6) {
-    shotPace = rng.chance(0.75) ? 'POWER_LOFT' : 'TIMED_GROUND';
+    const loftChance = difficulty === 'ROOKIE' ? 0.22 : 0.75;
+    shotPace = rng.chance(loftChance) ? 'POWER_LOFT' : 'TIMED_GROUND';
   } else if (requiredRate < 6 && inn.wickets >= 5 && rng.chance(0.3)) {
     shotPace = 'DEFEND';
   } else {
-    shotPace = rng.chance(0.32) ? 'POWER_LOFT' : 'TIMED_GROUND';
+    const loftChance = difficulty === 'ROOKIE' ? 0.12 : 0.32;
+    shotPace = rng.chance(loftChance) ? 'POWER_LOFT' : 'TIMED_GROUND';
   }
 
   const gapAngle = findBestGapAngle(state, striker.battingHand, rng);

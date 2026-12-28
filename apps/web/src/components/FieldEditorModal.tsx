@@ -331,22 +331,22 @@ export function FieldEditorModal({
 
               {/* Hand labels */}
               <text
-                x={strikerHand === 'RHB' ? cx + rxBound - 28 : cx - rxBound + 28}
-                y={cy}
+                x={strikerHand === 'RHB' ? cx + rxBound - 18 : cx - rxBound + 18}
+                y={cy - 44}
                 textAnchor="middle"
-                fill="rgba(244,247,245,0.55)"
-                fontSize="9"
+                fill="rgba(244,247,245,0.58)"
+                fontSize="8.5"
                 fontFamily="JetBrains Mono"
                 fontWeight="700"
               >
                 OFF
               </text>
               <text
-                x={strikerHand === 'RHB' ? cx - rxBound + 28 : cx + rxBound - 28}
-                y={cy}
+                x={strikerHand === 'RHB' ? cx - rxBound + 18 : cx + rxBound - 18}
+                y={cy - 44}
                 textAnchor="middle"
-                fill="rgba(244,247,245,0.55)"
-                fontSize="9"
+                fill="rgba(244,247,245,0.58)"
+                fontSize="8.5"
                 fontFamily="JetBrains Mono"
                 fontWeight="700"
               >
@@ -377,14 +377,14 @@ export function FieldEditorModal({
 
               {/* Fixed Keeper & Bowler */}
               <g>
-                <circle cx={keeperPos.sx} cy={keeperPos.sy} r="8" fill="#0a151c" stroke="#f5b942" strokeWidth="1.5" />
-                <text x={keeperPos.sx} y={keeperPos.sy + 3} textAnchor="middle" fill="#f5b942" fontSize="6.5" fontFamily="JetBrains Mono" fontWeight="700">
+                <circle cx={keeperPos.sx} cy={keeperPos.sy} r="7.5" fill="#0a151c" stroke="#f5b942" strokeWidth="1.5" />
+                <text x={keeperPos.sx} y={keeperPos.sy + 2.6} textAnchor="middle" fill="#f5b942" fontSize="6" fontFamily="JetBrains Mono" fontWeight="700">
                   WK
                 </text>
               </g>
               <g>
-                <circle cx={bowlerPos.sx} cy={bowlerPos.sy} r="8" fill="#0a151c" stroke="#38bdf8" strokeWidth="1.5" />
-                <text x={bowlerPos.sx} y={bowlerPos.sy + 3} textAnchor="middle" fill="#38bdf8" fontSize="6.5" fontFamily="JetBrains Mono" fontWeight="700">
+                <circle cx={bowlerPos.sx} cy={bowlerPos.sy} r="7.5" fill="#0a151c" stroke="#38bdf8" strokeWidth="1.5" />
+                <text x={bowlerPos.sx} y={bowlerPos.sy + 2.6} textAnchor="middle" fill="#38bdf8" fontSize="6" fontFamily="JetBrains Mono" fontWeight="700">
                   BW
                 </text>
               </g>
@@ -393,13 +393,48 @@ export function FieldEditorModal({
               {coords.map((f, idx) => {
                 const pos = worldToSvg(f.x, f.y);
                 const isActive = draggingId === f.id;
+                const codeMap: Record<string, string> = {
+                  '1st slip': '1SL',
+                  '2nd slip': '2SL',
+                  '3rd slip': '3SL',
+                  slip: 'SLP',
+                  'leg slip': 'LSL',
+                  gully: 'GLY',
+                  'leg gully': 'LGY',
+                  'silly point': 'SPT',
+                  'short leg': 'SLG',
+                  'short fine': 'SFN',
+                  'deep fine': 'DFN',
+                  'third man': '3MN',
+                  'fine leg': 'FLG',
+                  point: 'PNT',
+                  'backward pt': 'BPT',
+                  'cover point': 'CPT',
+                  'deep point': 'DPT',
+                  cover: 'CVR',
+                  'short cover': 'SCV',
+                  'extra cover': 'XCV',
+                  'deep cover': 'DCV',
+                  'deep extra': 'DXC',
+                  'mid-off': 'MOF',
+                  'mid-on': 'MON',
+                  'long-off': 'LOF',
+                  'long-on': 'LON',
+                  'mid-wicket': 'MW',
+                  'deep mid-wkt': 'DMW',
+                  'square leg': 'SQL',
+                  'deep square': 'DSQ',
+                  'short mid-wkt': 'SMW',
+                };
+                const key = f.label.trim().toLowerCase();
                 const words = f.label.replace(/[^a-zA-Z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
                 const shortCode =
-                  words.length >= 3
+                  codeMap[key] ??
+                  (words.length >= 3
                     ? (words[0]![0]! + words[1]![0]! + words[2]![0]!).toUpperCase()
                     : words.length === 2
-                      ? (words[0]![0]! + words[1]![0]!).toUpperCase()
-                      : f.label.slice(0, 3).toUpperCase();
+                      ? (words[0]![0]! + words[1]!.slice(0, 2)).toUpperCase()
+                      : f.label.slice(0, 3).toUpperCase());
                 return (
                   <g
                     key={f.id}
