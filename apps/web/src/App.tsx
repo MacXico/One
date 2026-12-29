@@ -1,6 +1,7 @@
-import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { useProfileStore } from './store/profileStore';
 import { useMatchStore } from './store/matchStore';
+import { StickCricketGame } from './stick/StickCricketGame';
 import { HomeScreen } from './screens/HomeScreen';
 import { MatchSetupScreen } from './screens/MatchSetupScreen';
 import { LiveMatchScreen } from './screens/LiveMatchScreen';
@@ -77,6 +78,7 @@ class StageErrorBoundary extends Component<{ children: ReactNode; onRecover: () 
 }
 
 export function App() {
+  const [showClassic, setShowClassic] = useState(false);
   const hydrated = useProfileStore((s) => s.hydrated);
   const hydrate = useProfileStore((s) => s.hydrate);
   const lastCrateReward = useProfileStore((s) => s.lastCrateReward);
@@ -86,11 +88,14 @@ export function App() {
   const resetMatch = useMatchStore((s) => s.resetMatch);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    if (showClassic) {
+      void hydrate();
+    }
+  }, [showClassic, hydrate]);
 
-  // Unlock Web Audio cleanly on first user gesture
+  // Unlock Web Audio cleanly on first user gesture when classic mode is open
   useEffect(() => {
+    if (!showClassic) return;
     const unlockOnce = () => {
       void soundEngine.unlock();
       window.removeEventListener('pointerdown', unlockOnce);
@@ -102,12 +107,24 @@ export function App() {
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
-  }, []);
+  }, [showClassic]);
 
   const handleRecover = () => {
     void resetMatch();
     setScreen('HOME');
   };
+
+  if (!showClassic) {
+    return (
+      <div className="stage-backdrop min-h-[100dvh] w-full flex items-center justify-center">
+        <div className="app-stage" data-testid="app-stage">
+          <StageErrorBoundary onRecover={() => window.location.reload()}>
+            <StickCricketGame onOpenClassic={() => setShowClassic(true)} />
+          </StageErrorBoundary>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="stage-backdrop min-h-[100dvh] w-full flex items-center justify-center">
@@ -173,6 +190,15 @@ export function App() {
 
         <CrateRevealModal reward={lastCrateReward} onClose={clearLastCrateReward} />
         <StatusToast />
+        {activeScreen === 'HOME' && (
+          <button
+            type="button"
+            onClick={() => setShowClassic(false)}
+            className="fixed bottom-16 right-3 z-50 rounded-full bg-[#f5b942] px-3 py-1.5 font-mono text-[10px] font-extrabold uppercase text-[#0a151c] shadow-lg"
+          >
+            ← Stick Cricket
+          </button>
+        )}
       </div>
     </div>
   );
