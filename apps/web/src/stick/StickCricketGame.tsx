@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, RotateCcw, Volume2, VolumeX, Trophy, Menu } from 'lucide-react';
+import { Play, RotateCcw, Volume2, VolumeX, Trophy, Menu, Flame } from 'lucide-react';
 import {
+  beginPlayerBowl,
   createInitialStickState,
   drainSoundEvents,
+  lockPlayerBowlRelease,
+  setBowlStyle,
+  setBowlTarget,
   startNewStickMatch,
+  startSecondInnings,
   stepStickGame,
   triggerBatterSwing,
+  type BowlStyle,
   type StickDifficulty,
   type StickFormat,
   type StickGameState,
   type StickMatchStats,
+  type StickMode,
   type SwingSide,
 } from './stickEngine';
-import { renderStickScene } from './stickRenderer';
+import { renderStickScene, screenToPitchTarget } from './stickRenderer';
 import { stickAudio } from './stickAudio';
 
 interface StickCricketGameProps {
@@ -21,10 +28,16 @@ interface StickCricketGameProps {
 
 interface HudSnapshot {
   phase: StickGameState['phase'];
+  mode: StickMode;
+  role: 'BAT' | 'BOWL';
   format: StickFormat;
   difficulty: StickDifficulty;
   stats: StickMatchStats;
   deliveryBadge: string | null;
+  bowlStyle: BowlStyle;
+  bowlSwingDir: -1 | 1;
+  bowlReleaseCursor: number;
+  freeHitNextBall: boolean;
 }
 
 const FORMATS: ReadonlyArray<{ id: StickFormat; label: string }> = [
@@ -33,40 +46,58 @@ const FORMATS: ReadonlyArray<{ id: StickFormat; label: string }> = [
   { id: '5OV', label: '5 OV' },
 ];
 
+const MODES: ReadonlyArray<{ id: StickMode; label: string }> = [
+  { id: 'MATCH', label: 'MATCH' },
+  { id: 'BAT', label: 'BAT' },
+  { id: 'BOWL', label: 'BOWL' },
+];
+
+const BOWL_STYLES: ReadonlyArray<{ id: BowlStyle; label: string }> = [
+  { id: 'FAST', label: 'FAST' },
+  { id: 'SWING', label: 'SWING' },
+  { id: 'SPIN', label: 'SPIN' },
+  { id: 'YORKER', label: 'YORK' },
+  { id: 'BOUNCER', label: 'SHORT' },
+];
+
+function makeSnapshot(s: StickGameState): HudSnapshot {
+  return {
+    phase: s.phase,
+    mode: s.mode,
+    role: s.role,
+    format: s.format,
+    difficulty: s.difficulty,
+    stats: { ...s.stats, ballChips: [...s.stats.ballChips] },
+    deliveryBadge:
+      (s.phase === 'IN_FLIGHT' || s.phase === 'BALL_HIT') && s.currentBall
+        ? `${s.currentBall.label} · ${s.currentBall.speedKph}`
+        : null,
+    bowlStyle: s.bowlStyle,
+    bowlSwingDir: s.bowlSwingDir,
+    bowlReleaseCursor: s.bowlReleaseCursor,
+    freeHitNextBall: s.freeHitNextBall,
+  };
+}
+
 export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef<StickGameState>(createInitialStickState('2OV', 'EASY'));
+  const stateRef = useRef<StickGameState>(createInitialStickState('2OV', 'EASY', 'MATCH'));
   const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const draggingPitchRef = useRef(false);
 
   const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [hud, setHud] = useState<HudSnapshot>(() => ({
-    phase: 'MENU',
-    format: '2OV',
-    difficulty: 'EASY',
-    stats: { ...stateRef.current.stats, ballChips: [] },
-    deliveryBadge: null,
-  }));
+  const [hud, setHud] = useState<HudSnapshot>(() => makeSnapshot(stateRef.current));
 
   const syncHud = useCallback((s: StickGameState) => {
-    setHud({
-      phase: s.phase,
-      format: s.format,
-      difficulty: s.difficulty,
-      stats: { ...s.stats, ballChips: [...s.stats.ballChips] },
-      deliveryBadge:
-        s.phase === 'IN_FLIGHT' && s.currentBall
-          ? `${s.currentBall.label} · ${s.currentBall.speedKph}`
-          : null,
-    });
+    setHud(makeSnapshot(s));
   }, []);
 
   const handleStart = useCallback(
-    (fmt?: StickFormat, diff?: StickDifficulty) => {
+    (fmt?: StickFormat, diff?: StickDifficulty, mode?: StickMode) => {
       stickAudio.unlock();
-      const targetFmt = fmt ?? stateRef.current.format;
-      const targetDiff = diff ?? stateRef.current.difficulty;
-      stateRef.current = startNewStickMatch(targetFmt, targetDiff);
+      const s = stateRef.current;
+      stateRef.current = startNewStickMatch(fmt ?? s.format, diff ?? s.difficulty, mode ?? s.mode);
       setMenuOpen(false);
       syncHud(stateRef.current);
     },
@@ -75,7 +106,8 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
 
   const handleSelectFormat = useCallback(
     (fmt: StickFormat) => {
-      stateRef.current = createInitialStickState(fmt, stateRef.current.difficulty);
+      const s = stateRef.current;
+      stateRef.current = createInitialStickState(fmt, s.difficulty, s.mode);
       syncHud(stateRef.current);
     },
     [syncHud]
@@ -83,7 +115,17 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
 
   const handleSelectDifficulty = useCallback(
     (diff: StickDifficulty) => {
-      stateRef.current = createInitialStickState(stateRef.current.format, diff);
+      const s = stateRef.current;
+      stateRef.current = createInitialStickState(s.format, diff, s.mode);
+      syncHud(stateRef.current);
+    },
+    [syncHud]
+  );
+
+  const handleSelectMode = useCallback(
+    (mode: StickMode) => {
+      const s = stateRef.current;
+      stateRef.current = createInitialStickState(s.format, s.difficulty, mode);
       syncHud(stateRef.current);
     },
     [syncHud]
@@ -92,13 +134,50 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
   const handleSwing = useCallback((side: SwingSide) => {
     stickAudio.unlock();
     const s = stateRef.current;
-    if (s.phase === 'IN_FLIGHT') {
+    if (s.role === 'BAT' && s.phase === 'IN_FLIGHT') {
       triggerBatterSwing(s, side);
     }
   }, []);
 
+  const handleBowlPress = useCallback(() => {
+    stickAudio.unlock();
+    const s = stateRef.current;
+    if (s.role !== 'BOWL') return;
+    if (s.phase === 'BOWL_AIM') {
+      beginPlayerBowl(s);
+      syncHud(s);
+    } else if (s.phase === 'BOWL_RELEASE') {
+      lockPlayerBowlRelease(s, false);
+      syncHud(s);
+    }
+  }, [syncHud]);
+
+  const handleQuickBowl = useCallback(() => {
+    stickAudio.unlock();
+    const s = stateRef.current;
+    if (s.role !== 'BOWL' || s.phase !== 'BOWL_AIM') return;
+    lockPlayerBowlRelease(s, true);
+    syncHud(s);
+  }, [syncHud]);
+
+  const handleSelectBowlStyle = useCallback(
+    (style: BowlStyle) => {
+      stickAudio.unlock();
+      setBowlStyle(stateRef.current, style);
+      syncHud(stateRef.current);
+    },
+    [syncHud]
+  );
+
+  const handleStartSecondInnings = useCallback(() => {
+    stickAudio.unlock();
+    startSecondInnings(stateRef.current);
+    syncHud(stateRef.current);
+  }, [syncHud]);
+
   const handleBackToMenu = useCallback(() => {
-    stateRef.current = createInitialStickState(stateRef.current.format, stateRef.current.difficulty);
+    const s = stateRef.current;
+    stateRef.current = createInitialStickState(s.format, s.difficulty, s.mode);
     setMenuOpen(false);
     syncHud(stateRef.current);
   }, [syncHud]);
@@ -150,7 +229,9 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
 
       renderStickScene(ctx, cssW, cssH, s);
 
-      const sig = `${s.phase}|${s.stats.runs}|${s.stats.wickets}|${s.stats.legalBalls}|${s.stats.ballChips.length}|${s.phase === 'IN_FLIGHT' ? 1 : 0}`;
+      // Quantize release cursor so React only updates smoothly during BOWL_RELEASE
+      const curQuant = s.phase === 'BOWL_RELEASE' ? Math.round(s.bowlReleaseCursor * 40) : 0;
+      const sig = `${s.phase}|${s.role}|${s.stats.runs}|${s.stats.wickets}|${s.stats.legalBalls}|${s.stats.ballChips.length}|${curQuant}|${s.freeHitNextBall ? 1 : 0}`;
       if (sig !== lastHudSignature) {
         lastHudSignature = sig;
         syncHud(s);
@@ -176,6 +257,20 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
         }
         return;
       }
+      if (s.phase === 'INNINGS_BREAK') {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleStartSecondInnings();
+        }
+        return;
+      }
+      if (s.role === 'BOWL') {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleBowlPress();
+        }
+        return;
+      }
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         handleSwing('LEFT');
@@ -189,15 +284,39 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleStart, handleSwing]);
+  }, [handleStart, handleSwing, handleBowlPress, handleStartSecondInnings]);
+
+  const updatePitchAimFromPointer = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const mapped = screenToPitchTarget(
+      clientX - rect.left,
+      clientY - rect.top,
+      rect.width,
+      rect.height,
+      stateRef.current
+    );
+    if (mapped) {
+      setBowlTarget(stateRef.current, mapped.x, mapped.y);
+    }
+  };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     stickAudio.unlock();
     const s = stateRef.current;
+    if (s.role === 'BOWL') {
+      if (s.phase === 'BOWL_AIM') {
+        draggingPitchRef.current = true;
+        updatePitchAimFromPointer(e.clientX, e.clientY);
+      } else if (s.phase === 'BOWL_RELEASE') {
+        handleBowlPress();
+      }
+      return;
+    }
+
     if (s.phase !== 'IN_FLIGHT' && s.phase !== 'RUNUP') return;
     touchStartRef.current = { x: e.clientX, y: e.clientY, t: performance.now() };
-    // Instant raw finger response: tap swings immediately on down (zero release lag!)
-    // Swipe-up loft handled cleanly if moving rapidly upward before release via small threshold on buttons
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width;
     if (s.phase === 'IN_FLIGHT') {
@@ -207,12 +326,18 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
     }
   };
 
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!draggingPitchRef.current) return;
+    updatePitchAimFromPointer(e.clientX, e.clientY);
+  };
+
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    draggingPitchRef.current = false;
     const start = touchStartRef.current;
     touchStartRef.current = null;
     if (!start) return;
     const dy = start.y - e.clientY;
-    if (dy > 44 && stateRef.current.phase === 'IN_FLIGHT') {
+    if (dy > 44 && stateRef.current.role === 'BAT' && stateRef.current.phase === 'IN_FLIGHT') {
       handleSwing('STRAIGHT');
     }
   };
@@ -220,23 +345,27 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
   const oversText = `${Math.floor(hud.stats.legalBalls / 6)}.${hud.stats.legalBalls % 6}/${hud.stats.maxBalls / 6}`;
   const runsNeeded = Math.max(0, hud.stats.target - hud.stats.runs);
   const ballsLeft = Math.max(0, hud.stats.maxBalls - hud.stats.legalBalls);
+  const showTargetLine = hud.mode !== 'MATCH' || hud.stats.inningsNumber === 2;
+  const isBowlReleaseHot = Math.abs(hud.bowlReleaseCursor) <= 0.16;
 
   return (
     <div
       data-testid="stick-cricket-screen"
-      className="relative h-[100dvh] w-full overflow-hidden bg-[#1e6bb8] select-none touch-none"
+      className="relative h-[100dvh] w-full overflow-hidden bg-[#1458a1] select-none touch-none"
     >
       {/* Full-viewport 60fps Sunlit Cricket Canvas */}
       <canvas
         ref={canvasRef}
         data-testid="stick-canvas"
         onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
+        onPointerCancel={handleCanvasPointerUp}
         className="block h-full w-full touch-none cursor-pointer"
-        aria-label="Stick Cricket playing field. Tap left to hit leg side, right to hit off side, or center to loft straight."
+        aria-label="Stick Cricket playing field"
       />
 
-      {/* Minimal Top Scorebar (shown while playing) */}
+      {/* Minimal Top Scorebar */}
       {hud.phase !== 'MENU' && (
         <header className="pointer-events-none absolute top-0 inset-x-0 z-20 p-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-start justify-between gap-2">
           <div className="rounded-xl bg-[#0a151c]/82 backdrop-blur-sm border border-white/15 px-3 py-1.5 shadow-lg min-w-0">
@@ -250,15 +379,44 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               <span className="font-mono text-[11px] font-bold text-[#c8d3cf] tabular-nums">
                 {oversText}
               </span>
-            </div>
-            <div className="flex items-center gap-2 mt-0.5 font-mono text-[10px] font-bold uppercase">
-              <span className="text-[#f5b942] tabular-nums">
-                {runsNeeded === 0 ? 'WON!' : `NEED ${runsNeeded} OFF ${ballsLeft}`}
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[8px] font-extrabold uppercase ${
+                  hud.role === 'BOWL'
+                    ? 'bg-[#38bdf8]/25 text-[#38bdf8]'
+                    : 'bg-[#f5b942]/25 text-[#f5b942]'
+                }`}
+              >
+                {hud.role === 'BOWL' ? 'BOWLING' : 'BATTING'}
               </span>
+            </div>
+
+            <div className="flex items-center gap-2 mt-0.5 font-mono text-[10px] font-bold uppercase flex-wrap">
+              {showTargetLine ? (
+                <span className="text-[#f5b942] tabular-nums">
+                  {hud.role === 'BOWL'
+                    ? `DEFEND ${hud.stats.target} · ${ballsLeft}B LEFT`
+                    : runsNeeded === 0
+                      ? 'WON!'
+                      : `NEED ${runsNeeded} OFF ${ballsLeft}`}
+                </span>
+              ) : (
+                <span className="text-[#f5b942]">1ST INNINGS</span>
+              )}
               {hud.deliveryBadge && (
                 <span className="text-[#38bdf8]">{hud.deliveryBadge}</span>
               )}
+              {hud.freeHitNextBall && (
+                <span className="rounded bg-[#f5b942] px-1 text-[8px] text-[#0a151c]">
+                  FREE HIT
+                </span>
+              )}
+              {hud.stats.boundaryStreak >= 2 && hud.role === 'BAT' && (
+                <span className="inline-flex items-center gap-0.5 text-[#f5b942]">
+                  <Flame className="h-3 w-3" />×{hud.stats.boundaryStreak}
+                </span>
+              )}
             </div>
+
             {hud.stats.ballChips.length > 0 && (
               <div className="flex items-center gap-1 mt-1.5 flex-wrap">
                 {hud.stats.ballChips.slice(-8).map((chip, idx) => (
@@ -271,7 +429,9 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
                           ? 'bg-[#22b561] text-[#0a151c]'
                           : chip === 'W'
                             ? 'bg-[#e03e36] text-white'
-                            : 'bg-white/15 text-white'
+                            : chip === 'NB' || chip === 'WD'
+                              ? 'bg-[#38bdf8] text-[#0a151c]'
+                              : 'bg-white/15 text-white'
                     }`}
                   >
                     {chip}
@@ -305,50 +465,138 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
         </header>
       )}
 
-      {/* Quiet Bottom Raw-Timing Thumb Buttons (zero clutter, zero screen block!) */}
-      {(hud.phase === 'RUNUP' || hud.phase === 'IN_FLIGHT' || hud.phase === 'BALL_HIT' || hud.phase === 'RESULT_HOLD') && (
-        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] grid grid-cols-[1fr_84px_1fr] gap-2">
+      {/* BATTING Bottom Raw-Timing Thumb Buttons */}
+      {hud.role === 'BAT' &&
+        (hud.phase === 'RUNUP' || hud.phase === 'IN_FLIGHT' || hud.phase === 'BALL_HIT' || hud.phase === 'RESULT_HOLD') && (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] grid grid-cols-[1fr_84px_1fr] gap-2">
+            <button
+              type="button"
+              data-testid="stick-swing-left"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleSwing('LEFT');
+              }}
+              className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+            >
+              ← LEG
+            </button>
+            <button
+              type="button"
+              data-testid="stick-swing-straight"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleSwing('STRAIGHT');
+              }}
+              className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942]/30 border border-[#f5b942]/65 text-[#fff4d4] font-display font-extrabold text-[17px] tracking-[0.05em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+            >
+              ↑ LOFT
+            </button>
+            <button
+              type="button"
+              data-testid="stick-swing-right"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleSwing('RIGHT');
+              }}
+              className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+            >
+              OFF →
+            </button>
+          </div>
+        )}
+
+      {/* BOWLING Bottom Finger Controls (simple delivery chips + 1-tap release meter!) */}
+      {hud.role === 'BOWL' && hud.phase === 'BOWL_AIM' && (
+        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+          <p className="text-center font-mono text-[10px] font-bold uppercase text-white/90 drop-shadow">
+            Drag pitch to aim · Tap swing/spin again to flip side
+          </p>
+          <div className="pointer-events-auto grid grid-cols-5 gap-1">
+            {BOWL_STYLES.map((st) => {
+              const active = hud.bowlStyle === st.id;
+              const sub =
+                st.id === 'SWING' && active
+                  ? hud.bowlSwingDir < 0 ? 'IN' : 'OUT'
+                  : st.id === 'SPIN' && active
+                    ? hud.bowlSwingDir < 0 ? 'OFF' : 'LEG'
+                    : null;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  data-testid={`stick-delivery-${st.id.toLowerCase()}`}
+                  onClick={() => handleSelectBowlStyle(st.id)}
+                  className={`h-9 rounded-xl border font-mono text-[10px] font-extrabold uppercase transition ${
+                    active
+                      ? 'bg-[#f5b942] text-[#0a151c] border-white/70'
+                      : 'bg-[#0a151c]/65 text-white/85 border-white/20 backdrop-blur-[2px]'
+                  }`}
+                >
+                  {sub ? `${st.label.slice(0, 2)}·${sub}` : st.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="pointer-events-auto grid grid-cols-[1fr_76px] gap-2">
+            <button
+              type="button"
+              data-testid="stick-bowl-btn"
+              onClick={handleBowlPress}
+              className="h-14 rounded-2xl bg-[#22b561] hover:bg-[#28ca6d] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl transition"
+            >
+              BOWL
+            </button>
+            <button
+              type="button"
+              data-testid="stick-bowl-quick-btn"
+              onClick={handleQuickBowl}
+              className="h-14 rounded-2xl bg-[#0a151c]/70 border border-[#f5b942]/70 text-[#f5b942] font-mono text-[11px] font-extrabold uppercase active:scale-[0.97] transition"
+            >
+              QUICK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hud.role === 'BOWL' && hud.phase === 'BOWL_RELEASE' && (
+        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+          <div className="rounded-xl bg-[#0a151c]/82 border border-white/15 px-3 py-2 backdrop-blur-sm">
+            <div className="flex justify-between font-mono text-[9px] font-bold uppercase mb-1">
+              <span className="text-[#c8d3cf]">Early</span>
+              <span className={isBowlReleaseHot ? 'text-[#f5b942]' : 'text-[#22b561]'}>
+                {isBowlReleaseHot ? 'RELEASE NOW!' : 'Hit Gold!'}
+              </span>
+              <span className="text-[#f06861]">No Ball</span>
+            </div>
+            <div className="relative h-5 w-full rounded-full bg-[#1a303f] overflow-hidden border border-white/10">
+              <div className="absolute inset-y-0 left-[29%] w-[42%] bg-[#22b561]/55" />
+              <div className="absolute inset-y-0 left-[42%] w-[16%] bg-[#f5b942]" />
+              <div className="absolute inset-y-0 left-[93%] right-0 bg-[#e03e36]" />
+              <div
+                className="absolute inset-y-0 w-[5px] bg-white rounded-full -translate-x-1/2 shadow"
+                style={{ left: `${50 + hud.bowlReleaseCursor * 48}%` }}
+              />
+            </div>
+          </div>
           <button
             type="button"
-            data-testid="stick-swing-left"
+            data-testid="stick-release-btn"
             onPointerDown={(e) => {
               e.stopPropagation();
-              handleSwing('LEFT');
+              handleBowlPress();
             }}
-            className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/42 border border-white/25 text-white/95 font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942]/85 active:text-[#0a151c] active:scale-[0.97] transition"
+            className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl"
           >
-            ← LEG
-          </button>
-          <button
-            type="button"
-            data-testid="stick-swing-straight"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              handleSwing('STRAIGHT');
-            }}
-            className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942]/28 border border-[#f5b942]/65 text-[#fff4d4] font-display font-extrabold text-[17px] tracking-[0.05em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
-          >
-            ↑ LOFT
-          </button>
-          <button
-            type="button"
-            data-testid="stick-swing-right"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              handleSwing('RIGHT');
-            }}
-            className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/42 border border-white/25 text-white/95 font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942]/85 active:text-[#0a151c] active:scale-[0.97] transition"
-          >
-            OFF →
+            RELEASE!
           </button>
         </div>
       )}
 
-      {/* Clean Minimal Start Overlay over Live Pitch */}
+      {/* Clean Start Overlay over Live Pitch */}
       {hud.phase === 'MENU' && (
         <div
           data-testid="stick-menu-overlay"
-          className="absolute inset-0 z-30 flex flex-col items-center justify-between py-10 px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(2.5rem,env(safe-area-inset-top))] bg-gradient-to-b from-[#0a151c]/55 via-transparent to-[#0a151c]/75"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-between py-10 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-[max(2.25rem,env(safe-area-inset-top))] bg-gradient-to-b from-[#0a151c]/55 via-transparent to-[#0a151c]/78"
         >
           <div className="text-center">
             <p className="font-mono text-[10px] font-bold tracking-[0.22em] uppercase text-[#f5b942] drop-shadow">
@@ -360,18 +608,39 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               CRICKET
             </h1>
             <p className="mt-2 font-sans text-[13px] font-semibold text-white/90 drop-shadow">
-              Tap left, straight, or right. Pure timing.
+              Raw timing batting &amp; finger-drag bowling.
             </p>
             {hud.stats.bestScore > 0 && (
-              <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#0a151c]/70 border border-[#f5b942]/50 px-3 py-0.5 font-mono text-[11px] font-bold text-[#f5b942]">
+              <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#0a151c]/72 border border-[#f5b942]/50 px-3 py-0.5 font-mono text-[11px] font-bold text-[#f5b942]">
                 <Trophy className="h-3 w-3" />
-                BEST {hud.stats.bestScore}
+                {hud.mode === 'BOWL' ? `BEST ${hud.stats.bestScore} WKTS` : `BEST ${hud.stats.bestScore}`}
               </div>
             )}
           </div>
 
-          <div className="w-full max-w-[330px] flex flex-col items-center gap-3">
-            <div className="flex items-center gap-1.5 rounded-full bg-[#0a151c]/72 border border-white/15 p-1 backdrop-blur-sm">
+          <div className="w-full max-w-[340px] flex flex-col items-center gap-2.5">
+            {/* Compact Mode Switch: MATCH / BAT / BOWL */}
+            <div className="grid grid-cols-3 gap-1 w-full rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
+              {MODES.map((m) => {
+                const active = hud.mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`stick-mode-${m.id.toLowerCase()}`}
+                    onClick={() => handleSelectMode(m.id)}
+                    className={`h-8 rounded-full font-mono text-[11px] font-extrabold uppercase transition ${
+                      active ? 'bg-[#22b561] text-[#0a151c]' : 'text-white/80 hover:text-white'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Compact Format & Difficulty */}
+            <div className="flex items-center gap-1.5 rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
               {FORMATS.map((f) => {
                 const active = hud.format === f.id;
                 return (
@@ -416,15 +685,19 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               PLAY
             </button>
 
-            <p className="font-mono text-[10px] font-semibold uppercase text-white/80 drop-shadow">
-              Target: {hud.stats.target} runs in {hud.stats.maxBalls} balls
+            <p className="font-mono text-[10px] font-semibold uppercase text-white/85 drop-shadow">
+              {hud.mode === 'MATCH'
+                ? `Bat & bowl · ${hud.stats.maxBalls} balls each`
+                : hud.mode === 'BOWL'
+                  ? `Defend ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`
+                  : `Chase ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`}
             </p>
 
             {onOpenClassic && (
               <button
                 type="button"
                 onClick={onOpenClassic}
-                className="font-sans text-[11px] font-medium text-white/65 underline underline-offset-4 hover:text-white mt-1"
+                className="font-sans text-[11px] font-medium text-white/65 underline underline-offset-4 hover:text-white"
               >
                 Open Full PitchCraft Modes (Squad, DRS, 1v1)
               </button>
@@ -433,7 +706,35 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
         </div>
       )}
 
-      {/* Clean Game Over Overlay */}
+      {/* Innings Break Card (MATCH mode) */}
+      {hud.phase === 'INNINGS_BREAK' && (
+        <div
+          data-testid="stick-innings-break"
+          className="absolute inset-0 z-30 flex items-center justify-center p-5 bg-[#0a151c]/72 backdrop-blur-[2px]"
+        >
+          <div className="w-full max-w-[320px] rounded-2xl bg-[#0e1f2b] border border-[#f5b942]/70 p-5 text-center space-y-4 shadow-2xl">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#f5b942]">
+              INNINGS BREAK
+            </p>
+            <h2 className="font-display font-black text-[44px] leading-none text-white tabular-nums">
+              {hud.stats.runs}/{hud.stats.wickets}
+            </h2>
+            <p className="font-sans text-[13px] text-[#c8d3cf]">
+              Opponent needs <span className="font-bold text-[#f5b942]">{hud.stats.runs + 1}</span> runs in {hud.stats.maxBalls} balls.
+            </p>
+            <button
+              type="button"
+              data-testid="stick-start-second-innings-btn"
+              onClick={handleStartSecondInnings}
+              className="w-full h-14 rounded-xl bg-[#22b561] text-[#0a151c] font-display font-black text-[24px] tracking-[0.06em] uppercase"
+            >
+              BOWL TO DEFEND
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Game Over Overlay */}
       {hud.phase === 'GAME_OVER' && (
         <div
           data-testid="stick-gameover-overlay"
@@ -449,7 +750,7 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
                   hud.stats.won ? 'text-[#f5b942]' : 'text-white'
                 }`}
               >
-                {hud.stats.won ? 'YOU WIN!' : 'INNINGS OVER'}
+                {hud.stats.won ? 'YOU WIN!' : hud.role === 'BOWL' ? 'CHASED DOWN' : 'INNINGS OVER'}
               </h2>
               <p className="font-mono text-[13px] font-bold text-[#c8d3cf] mt-1 tabular-nums">
                 {hud.stats.runs}/{hud.stats.wickets} ({oversText} ov) · Target {hud.stats.target}
@@ -484,7 +785,7 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               className="w-full h-14 rounded-xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[24px] tracking-[0.06em] uppercase flex items-center justify-center gap-2"
             >
               <RotateCcw className="h-5 w-5" />
-              {hud.stats.won ? 'NEXT CHASE' : 'PLAY AGAIN'}
+              {hud.stats.won ? 'NEXT MATCH' : 'PLAY AGAIN'}
             </button>
 
             <button
@@ -492,7 +793,7 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               onClick={handleBackToMenu}
               className="w-full h-9 rounded-lg font-sans text-[12px] font-semibold text-[#c8d3cf] hover:text-white"
             >
-              Change Overs / Difficulty
+              Change Mode / Overs
             </button>
           </div>
         </div>

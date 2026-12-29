@@ -1,6 +1,8 @@
 import {
   BOWLER_RELEASE_Y,
+  BOWLER_START_Y,
   FIELD_BOUNDARY_R,
+  PITCH_LENGTH_Y,
   type StickGameState,
   type Vec3,
 } from './stickEngine';
@@ -23,6 +25,14 @@ interface Cam {
   cy: number;
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 function norm(v: Vec3): Vec3 {
   const m = Math.hypot(v.x, v.y, v.z) || 1;
   return { x: v.x / m, y: v.y / m, z: v.z / m };
@@ -36,30 +46,59 @@ function cross(a: Vec3, b: Vec3): Vec3 {
   };
 }
 
+/**
+ * In BAT mode, y=0 is near camera (batter) and y=20.12 is far (bowler).
+ * In BOWL mode, y flips so y=0 is near camera (player's bowler) and y=20.12 is far (AI batter).
+ * X stays consistent left-to-right for 1:1 thumb aiming.
+ */
+function toView(p: Vec3, role: 'BAT' | 'BOWL'): Vec3 {
+  if (role === 'BAT') return p;
+  return { x: p.x, y: PITCH_LENGTH_Y - p.y, z: p.z };
+}
+
 function buildCam(state: StickGameState, w: number, h: number): Cam {
-  // Subtle dynamic tracking camera when ball flies across the oval
   let pos: Vec3 = { x: 0.28, y: -5.4, z: 2.75 };
   let target: Vec3 = { x: 0, y: 12.5, z: 1.05 };
   let fovDeg = 46;
 
+  if (state.role === 'BOWL') {
+    pos = { x: 0.08, y: -6.8, z: 3.45 };
+    target = { x: 0, y: 11.8, z: 0.9 };
+    fovDeg = 46;
+  }
+
   if (state.phase === 'BALL_HIT') {
-    const p = Math.min(1, state.phaseTime * 2.2);
-    const bx = Math.max(-24, Math.min(24, state.ballPos.x * 0.65));
-    const by = Math.max(10, Math.min(44, state.ballPos.y * 0.72));
-    pos = { x: 0.28 + bx * 0.14 * p, y: -5.4 - p * 1.4, z: 2.75 + p * 3.8 + Math.min(5, state.ballPos.z * 0.25) };
-    target = { x: bx * p, y: 12.5 + (by - 12.5) * p, z: 1.05 + Math.max(0, state.ballPos.z * 0.32 * p) };
+    const bp = toView(state.ballPos, state.role);
+    const p = Math.min(1, state.phaseTime * 2.1);
+    const bx = clamp(bp.x * 0.65, -24, 24);
+    const by = clamp(bp.y * 0.72, 10, 44);
+    pos = {
+      x: pos.x + bx * 0.14 * p,
+      y: pos.y - p * 1.4,
+      z: pos.z + p * 3.8 + Math.min(5, bp.z * 0.25),
+    };
+    target = {
+      x: bx * p,
+      y: 12.5 + (by - 12.5) * p,
+      z: 1.0 + Math.max(0, bp.z * 0.30 * p),
+    };
     fovDeg = 46 + p * 8;
   } else if (state.phase === 'RESULT_HOLD' && state.stumpsBroken) {
-    pos = { x: 0.65, y: -3.9, z: 1.95 };
-    target = { x: 0, y: 0.8, z: 0.75 };
-    fovDeg = 42;
+    if (state.stumpsBrokenAtFarEnd) {
+      pos = { x: 0.95, y: 11.2, z: 1.85 };
+      target = { x: 0, y: PITCH_LENGTH_Y, z: 0.6 };
+      fovDeg = 36;
+    } else {
+      pos = { x: 0.65, y: -3.9, z: 1.95 };
+      target = { x: 0, y: 0.8, z: 0.72 };
+      fovDeg = 42;
+    }
   } else if (state.phase === 'MENU') {
-    pos = { x: Math.sin(state.timeSec * 0.35) * 0.65, y: -5.8, z: 3.1 };
-    target = { x: 0, y: 13.5, z: 1.2 };
+    pos = { x: Math.sin(state.timeSec * 0.35) * 0.75, y: -5.9, z: 3.15 };
+    target = { x: 0, y: 13.5, z: 1.15 };
     fovDeg = 48;
   }
 
-  // Camera shake
   if (state.shakeTime > 0 && state.shakeAmp > 0) {
     const s = state.shakeAmp * (state.shakeTime / 0.25);
     pos.x += (Math.sin(state.timeSec * 85) * s) / 80;
@@ -71,8 +110,7 @@ function buildCam(state: StickGameState, w: number, h: number): Cam {
     y: target.y - pos.y,
     z: target.z - pos.z,
   });
-  const worldUp: Vec3 = { x: 0, y: 0, z: 1 };
-  const right = norm(cross(fwd, worldUp));
+  const right = norm(cross(fwd, { x: 0, y: 0, z: 1 }));
   const up = cross(right, fwd);
   const focal = (Math.min(w, h) * 0.85) / Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
 
@@ -107,7 +145,47 @@ function project(p: Vec3, cam: Cam): Proj {
   };
 }
 
-function drawQuad(ctx: CanvasRenderingContext2D, cam: Cam, pts: Vec3[], fill: string, stroke?: string, lw = 1): void {
+/**
+ * Unproject finger tap/drag on screen directly onto the pitch plane (z=0),
+ * returning standard bowling target coordinates (y = distance from batter stumps: 1.4..11.2m).
+ */
+export function screenToPitchTarget(
+  sx: number,
+  sy: number,
+  w: number,
+  h: number,
+  state: StickGameState
+): { x: number; y: number } | null {
+  const cam = buildCam(state, w, h);
+  const nx = (sx - cam.cx) / cam.focal;
+  const ny = -(sy - cam.cy) / cam.focal;
+  const dir = norm({
+    x: cam.fwd.x + cam.right.x * nx + cam.up.x * ny,
+    y: cam.fwd.y + cam.right.y * nx + cam.up.y * ny,
+    z: cam.fwd.z + cam.right.z * nx + cam.up.z * ny,
+  });
+  if (dir.z >= -0.02) return null;
+  const t = -cam.pos.z / dir.z;
+  if (t <= 0) return null;
+  const viewX = cam.pos.x + dir.x * t;
+  const viewY = cam.pos.y + dir.y * t;
+  // Convert viewY (near=0, far=20.12) to standard batter-end distance (batter=0)
+  const stdY = PITCH_LENGTH_Y - viewY;
+  if (Math.abs(viewX) > 3.2 || stdY < 0.2 || stdY > 14.5) return null;
+  return {
+    x: clamp(viewX, -1.22, 1.22),
+    y: clamp(stdY, 1.4, 11.2),
+  };
+}
+
+function drawQuad(
+  ctx: CanvasRenderingContext2D,
+  cam: Cam,
+  pts: Vec3[],
+  fill: string,
+  stroke?: string,
+  lw = 1
+): void {
   const proj = pts.map((pt) => project(pt, cam));
   if (proj.some((p) => !p.visible)) return;
   ctx.beginPath();
@@ -125,6 +203,34 @@ function drawQuad(ctx: CanvasRenderingContext2D, cam: Cam, pts: Vec3[], fill: st
   }
 }
 
+function drawLimb(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  fill: string
+): void {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = width + 2.4;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = width;
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawStumpSet(ctx: CanvasRenderingContext2D, cam: Cam, y: number, color: string): void {
   const xs = [-0.115, 0, 0.115];
   ctx.save();
@@ -133,7 +239,7 @@ function drawStumpSet(ctx: CanvasRenderingContext2D, cam: Cam, y: number, color:
     const t = project({ x, y, z: 0.72 }, cam);
     if (!b.visible || !t.visible) continue;
     ctx.strokeStyle = '#0a151c';
-    ctx.lineWidth = Math.max(2.6, 0.065 * b.scale + 1.5);
+    ctx.lineWidth = Math.max(2.6, 0.068 * b.scale + 1.5);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(b.x, b.y);
@@ -141,18 +247,17 @@ function drawStumpSet(ctx: CanvasRenderingContext2D, cam: Cam, y: number, color:
     ctx.stroke();
 
     ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.5, 0.048 * b.scale);
+    ctx.lineWidth = Math.max(1.6, 0.05 * b.scale);
     ctx.beginPath();
     ctx.moveTo(b.x, b.y);
     ctx.lineTo(t.x, t.y);
     ctx.stroke();
   }
-  // Bails across the top
   const bl = project({ x: -0.125, y, z: 0.725 }, cam);
   const br = project({ x: 0.125, y, z: 0.725 }, cam);
   if (bl.visible && br.visible) {
     ctx.strokeStyle = '#e0a943';
-    ctx.lineWidth = Math.max(2, 0.04 * bl.scale);
+    ctx.lineWidth = Math.max(2.1, 0.042 * bl.scale);
     ctx.beginPath();
     ctx.moveTo(bl.x, bl.y);
     ctx.lineTo(br.x, br.y);
@@ -161,87 +266,144 @@ function drawStumpSet(ctx: CanvasRenderingContext2D, cam: Cam, y: number, color:
   ctx.restore();
 }
 
-function drawSkyAndStadium(ctx: CanvasRenderingContext2D, w: number, h: number, horizonY: number, timeSec: number): void {
-  // Bright, clean sunlit cricket afternoon sky (classic Stick Cricket feel!)
-  const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 12);
-  sky.addColorStop(0, '#1e6bb8');
-  sky.addColorStop(0.55, '#59a6e0');
-  sky.addColorStop(1, '#cbe7f8');
+function drawSkyAndStadium(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  horizonY: number,
+  timeSec: number,
+  excitement: number
+): void {
+  // Crisp sunlit golden-hour cricket sky
+  const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
+  sky.addColorStop(0, '#1458a1');
+  sky.addColorStop(0.52, '#4c9ede');
+  sky.addColorStop(0.88, '#b6dff7');
+  sky.addColorStop(1, '#eaf4fb');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, horizonY + 16);
 
-  // Warm afternoon sun halo
-  const sunX = w * 0.82;
-  const sunY = horizonY * 0.34;
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 82);
-  sunGlow.addColorStop(0, 'rgba(255, 248, 210, 0.92)');
-  sunGlow.addColorStop(0.25, 'rgba(255, 232, 165, 0.42)');
+  // Warm sun & gentle bloom
+  const sunX = w * 0.80;
+  const sunY = horizonY * 0.30;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 96);
+  sunGlow.addColorStop(0, 'rgba(255, 250, 215, 0.96)');
+  sunGlow.addColorStop(0.22, 'rgba(255, 232, 165, 0.45)');
   sunGlow.addColorStop(1, 'rgba(255, 232, 165, 0)');
   ctx.fillStyle = sunGlow;
-  ctx.fillRect(sunX - 85, sunY - 85, 170, 170);
+  ctx.fillRect(sunX - 98, sunY - 98, 196, 196);
 
-  // Soft drifting clouds
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-  const drawCloud = (cx: number, cy: number, s: number) => {
+  // Layered fluffy drifting clouds
+  const drawCloud = (cx: number, cy: number, s: number, alpha: number) => {
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.beginPath();
-    ctx.arc(cx, cy, 14 * s, 0, Math.PI * 2);
-    ctx.arc(cx + 14 * s, cy - 6 * s, 17 * s, 0, Math.PI * 2);
-    ctx.arc(cx + 30 * s, cy - 1 * s, 12 * s, 0, Math.PI * 2);
-    ctx.arc(cx + 14 * s, cy + 4 * s, 13 * s, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 13 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 15 * s, cy - 7 * s, 18 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 32 * s, cy - 1 * s, 13 * s, 0, Math.PI * 2);
+    ctx.arc(cx + 16 * s, cy + 4 * s, 13 * s, 0, Math.PI * 2);
     ctx.fill();
   };
-  drawCloud(((w * 0.15 + timeSec * 5) % (w + 140)) - 70, horizonY * 0.32, 1.0);
-  drawCloud(((w * 0.65 + timeSec * 3.5) % (w + 140)) - 70, horizonY * 0.22, 0.78);
+  drawCloud(((w * 0.12 + timeSec * 4.2) % (w + 150)) - 75, horizonY * 0.34, 1.08, 0.72);
+  drawCloud(((w * 0.58 + timeSec * 2.8) % (w + 150)) - 75, horizonY * 0.21, 0.82, 0.56);
+  drawCloud(((w * 0.85 + timeSec * 3.6) % (w + 150)) - 75, horizonY * 0.48, 0.65, 0.44);
 
-  // Floodlight towers
+  // Distant soft city skyline silhouettes
+  ctx.fillStyle = 'rgba(30, 62, 92, 0.22)';
+  const bldgs = [0.02, 0.09, 0.18, 0.74, 0.82, 0.90];
+  for (let i = 0; i < bldgs.length; i++) {
+    const bx = bldgs[i]! * w;
+    const bh = 28 + (i % 3) * 14;
+    ctx.fillRect(bx, horizonY - 26 - bh, 22, bh + 18);
+  }
+
+  // Steel truss floodlight towers
   const drawTower = (tx: number) => {
-    const baseY = horizonY - 2;
-    const topY = horizonY - 68;
-    ctx.strokeStyle = '#334e63';
-    ctx.lineWidth = 3.5;
+    const baseY = horizonY - 4;
+    const topY = horizonY - 76;
+    ctx.strokeStyle = '#2c4457';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
-    ctx.moveTo(tx - 6, baseY);
-    ctx.lineTo(tx, topY);
-    ctx.lineTo(tx + 6, baseY);
+    ctx.moveTo(tx - 7, baseY);
+    ctx.lineTo(tx - 1, topY);
+    ctx.moveTo(tx + 7, baseY);
+    ctx.lineTo(tx + 1, topY);
     ctx.stroke();
-    ctx.fillStyle = '#1b2c38';
-    ctx.fillRect(tx - 15, topY - 12, 30, 14);
-    ctx.fillStyle = 'rgba(255, 248, 224, 0.9)';
+
+    // Truss crossbars
+    ctx.lineWidth = 1.4;
+    for (let y = topY + 12; y < baseY - 6; y += 14) {
+      const f = (y - topY) / (baseY - topY);
+      const half = 1 + f * 6;
+      ctx.beginPath();
+      ctx.moveTo(tx - half, y);
+      ctx.lineTo(tx + half, y);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#182834';
+    ctx.beginPath();
+    ctx.roundRect(tx - 17, topY - 13, 34, 15, 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 248, 224, 0.94)';
     for (let r = 0; r < 2; r++) {
       for (let c = 0; c < 4; c++) {
-        ctx.fillRect(tx - 12 + c * 7, topY - 9 + r * 5, 4, 3);
+        ctx.fillRect(tx - 13 + c * 7.5, topY - 10 + r * 5.5, 4.5, 3.2);
       }
     }
   };
-  drawTower(w * 0.11);
-  drawTower(w * 0.89);
+  drawTower(w * 0.12);
+  drawTower(w * 0.88);
 
-  // Curved stadium stands & roofline
-  const standTop = horizonY - 36;
-  ctx.fillStyle = '#163047';
+  // Double-tier curved stadium stand
+  const standTop = horizonY - 46;
+  ctx.fillStyle = '#122a40';
   ctx.beginPath();
   ctx.moveTo(0, horizonY + 8);
-  ctx.lineTo(0, standTop + 10);
-  ctx.quadraticCurveTo(w * 0.5, standTop - 12, w, standTop + 10);
+  ctx.lineTo(0, standTop + 14);
+  ctx.quadraticCurveTo(w * 0.5, standTop - 16, w, standTop + 14);
   ctx.lineTo(w, horizonY + 8);
   ctx.closePath();
   ctx.fill();
 
-  // Roof awning rim
-  ctx.strokeStyle = '#e8eff4';
-  ctx.lineWidth = 3;
+  // Upper tier concrete band
+  ctx.strokeStyle = 'rgba(220, 232, 240, 0.25)';
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.moveTo(0, standTop + 10);
-  ctx.quadraticCurveTo(w * 0.5, standTop - 12, w, standTop + 10);
+  ctx.moveTo(0, horizonY - 22);
+  ctx.quadraticCurveTo(w * 0.5, horizonY - 34, w, horizonY - 22);
   ctx.stroke();
 
-  // Crisp cheering crowd dots inside the stands
-  const crowdCols = ['#f4f7f5', '#f5b942', '#38bdf8', '#e03e36', '#22b561'];
-  for (let row = 0; row < 4; row++) {
-    const ry = horizonY - 6 - row * 6.5;
-    for (let col = 6; col < w - 4; col += 8) {
-      const idx = (col * 13 + row * 7) % crowdCols.length;
-      const bounce = Math.sin(timeSec * 2.8 + col * 0.17 + row) > 0.72 ? -1.4 : 0;
+  // Crisp roof canopy edge + steel struts
+  ctx.strokeStyle = '#eaf0f4';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(0, standTop + 14);
+  ctx.quadraticCurveTo(w * 0.5, standTop - 16, w, standTop + 14);
+  ctx.stroke();
+
+  // Vertical concrete stair aisles
+  ctx.strokeStyle = 'rgba(244, 247, 245, 0.10)';
+  ctx.lineWidth = 3;
+  for (let x = 24; x < w; x += 44) {
+    ctx.beginPath();
+    ctx.moveTo(x, horizonY - 34);
+    ctx.lineTo(x, horizonY - 2);
+    ctx.stroke();
+  }
+
+  // Cheering spectator dots + waving flags on boundaries!
+  const crowdCols = ['#f4f7f5', '#f5b942', '#38bdf8', '#e03e36', '#22b561', '#1d4ed8'];
+  for (let row = 0; row < 5; row++) {
+    const ry = horizonY - 7 - row * 6.0;
+    for (let col = 6; col < w - 4; col += 7.5) {
+      if (Math.sin(col * 0.91 + row * 3.1) < -0.82) continue; // occasional empty seat
+      const idx = Math.floor(Math.abs(col * 13 + row * 7)) % crowdCols.length;
+      const bounce =
+        excitement > 0.35 && Math.sin(timeSec * 8 + col * 0.22 + row) > 0.3
+          ? -2.5 * excitement
+          : Math.sin(timeSec * 2.4 + col * 0.17 + row) > 0.78
+            ? -1.2
+            : 0;
       ctx.fillStyle = crowdCols[idx]!;
       ctx.beginPath();
       ctx.arc(col, ry + bounce, 2.0, 0, Math.PI * 2);
@@ -249,53 +411,68 @@ function drawSkyAndStadium(ctx: CanvasRenderingContext2D, w: number, h: number, 
     }
   }
 
-  // Crisp advertising ribbon board + dark sight screen right behind the bowler
-  ctx.fillStyle = '#0c2740';
-  ctx.fillRect(0, horizonY - 4, w, 10);
-  ctx.fillStyle = '#e0a943';
-  ctx.fillRect(w * 0.08, horizonY - 2, w * 0.18, 6);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillRect(w * 0.74, horizonY - 2, w * 0.18, 6);
+  // LED perimeter ribbon
+  const ledGrad = ctx.createLinearGradient(0, horizonY - 4, w, horizonY - 4);
+  ledGrad.addColorStop(0, '#0c2740');
+  ledGrad.addColorStop(0.22, '#e0a943');
+  ledGrad.addColorStop(0.45, '#153e75');
+  ledGrad.addColorStop(0.70, '#22b561');
+  ledGrad.addColorStop(1, '#0c2740');
+  ctx.fillStyle = ledGrad;
+  ctx.fillRect(0, horizonY - 4, w, 9);
 
-  // Classic crisp black sight screen centered behind bowler for ball readability!
-  const ssW = Math.min(116, w * 0.30);
-  const ssH = 38;
-  ctx.fillStyle = '#0a141c';
+  // Slatted dark sight screen right behind the far stumps for instant ball contrast
+  const ssW = Math.min(118, w * 0.31);
+  const ssH = 40;
+  const ssX = w * 0.5 - ssW * 0.5;
+  const ssY = horizonY - ssH + 6;
+  ctx.fillStyle = '#091219';
+  ctx.beginPath();
+  ctx.roundRect(ssX, ssY, ssW, ssH, 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  ctx.lineWidth = 1;
+  for (let sy = ssY + 6; sy < ssY + ssH - 2; sy += 6) {
+    ctx.beginPath();
+    ctx.moveTo(ssX + 2, sy);
+    ctx.lineTo(ssX + ssW - 2, sy);
+    ctx.stroke();
+  }
   ctx.strokeStyle = '#d4dde3';
-  ctx.lineWidth = 1.5;
-  ctx.fillRect(w * 0.5 - ssW * 0.5, horizonY - ssH + 6, ssW, ssH);
-  ctx.strokeRect(w * 0.5 - ssW * 0.5, horizonY - ssH + 6, ssW, ssH);
+  ctx.lineWidth = 1.6;
+  ctx.strokeRect(ssX, ssY, ssW, ssH);
 
-  // Lush base turf below horizon
+  // Lush mowed emerald base turf
   const turfGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-  turfGrad.addColorStop(0, '#1e7b42');
-  turfGrad.addColorStop(0.5, '#25914f');
-  turfGrad.addColorStop(1, '#1a6837');
+  turfGrad.addColorStop(0, '#1c773f');
+  turfGrad.addColorStop(0.48, '#269450');
+  turfGrad.addColorStop(1, '#165f32');
   ctx.fillStyle = turfGrad;
   ctx.fillRect(0, horizonY + 5, w, h - horizonY);
 }
 
 function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
-  // Alternating mowed grass stripes across the oval
-  for (let y = -6; y <= 62; y += 5) {
-    const shade = Math.floor((y + 10) / 5) % 2 === 0;
+  // Alternating sunlit mowed grass stripes
+  for (let y = -6; y <= 62; y += 4.5) {
+    const shade = Math.floor((y + 10) / 4.5) % 2 === 0;
     drawQuad(
       ctx,
       cam,
       [
         { x: -64, y, z: 0 },
         { x: 64, y, z: 0 },
-        { x: 64, y: y + 5, z: 0 },
-        { x: -64, y: y + 5, z: 0 },
+        { x: 64, y: y + 4.5, z: 0 },
+        { x: -64, y: y + 4.5, z: 0 },
       ],
-      shade ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.045)'
+      shade ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.048)'
     );
   }
 
-  // Crisp 30-yard dashed circle
+  // Soft perimeter vignette darkening edge of turf for depth
+  // Dashed 30-yard circle
   ctx.save();
-  ctx.strokeStyle = 'rgba(244, 247, 245, 0.42)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(244, 247, 245, 0.44)';
+  ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 8]);
   ctx.beginPath();
   let started = false;
@@ -313,10 +490,10 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
   ctx.stroke();
   ctx.restore();
 
-  // White boundary rope
+  // Crisp white boundary rope
   ctx.save();
   ctx.strokeStyle = '#f4f7f5';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
   started = false;
   for (let i = 0; i <= 64; i++) {
@@ -336,7 +513,7 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
   ctx.stroke();
   ctx.restore();
 
-  // Iconic warm ochre 22-yard cricket pitch
+  // Classic warm clay 22-yard cricket pitch
   drawQuad(
     ctx,
     cam,
@@ -347,11 +524,11 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
       { x: -1.52, y: 21.6, z: 0.005 },
     ],
     '#d2a878',
-    '#b58758',
+    '#b18354',
     1.2
   );
 
-  // Subtle central darker bowling lane strip for depth
+  // Subtle central lane wear + darker footmark scuffs
   drawQuad(
     ctx,
     cam,
@@ -361,10 +538,21 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
       { x: 0.62, y: 20.1, z: 0.006 },
       { x: -0.62, y: 20.1, z: 0.006 },
     ],
-    'rgba(160, 114, 68, 0.22)'
+    'rgba(155, 108, 60, 0.22)'
   );
+  const drawScuff = (sx: number, sy: number, r: number) => {
+    const p = project({ x: sx, y: sy, z: 0.008 }, cam);
+    if (!p.visible) return;
+    ctx.fillStyle = 'rgba(116, 80, 44, 0.20)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, Math.max(3, r * p.scale), Math.max(1.5, r * 0.34 * p.scale), 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  drawScuff(0.55, 18.2, 0.28);
+  drawScuff(-0.42, 4.6, 0.24);
+  drawScuff(0.32, 6.2, 0.22);
 
-  // Crisp white creases (batter popping crease, stumps line, bowler popping crease)
+  // Crisp white creases at both ends
   const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 2.2) => {
     const a = project({ x: x1, y: y1, z: 0.01 }, cam);
     const b = project({ x: x2, y: y2, z: 0.01 }, cam);
@@ -377,141 +565,511 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
     ctx.stroke();
   };
 
-  drawLine(-1.38, 1.22, 1.38, 1.22, 2.8); // Batter popping crease
-  drawLine(-1.32, 0.0, 1.32, 0.0, 2.2);   // Batter stumps line
+  drawLine(-1.38, 1.22, 1.38, 1.22, 2.8);
+  drawLine(-1.32, 0.0, 1.32, 0.0, 2.2);
   drawLine(-1.32, 1.22, -1.32, -0.5, 2.0);
   drawLine(1.32, 1.22, 1.32, -0.5, 2.0);
-  // Subtle wide guideline ticks
   drawLine(-0.92, 1.22, -0.92, 0.0, 1.3);
   drawLine(0.92, 1.22, 0.92, 0.0, 1.3);
 
-  drawLine(-1.38, 18.9, 1.38, 18.9, 1.8); // Far popping crease
-  drawLine(-1.32, 20.12, 1.32, 20.12, 1.6); // Far stumps line
+  drawLine(-1.38, 18.9, 1.38, 18.9, 1.9);
+  drawLine(-1.32, 20.12, 1.32, 20.12, 1.7);
+  drawLine(-0.92, 18.9, -0.92, 20.12, 1.2);
+  drawLine(0.92, 18.9, 0.92, 20.12, 1.2);
 }
 
-function drawFielder(ctx: CanvasRenderingContext2D, cam: Cam, x: number, y: number, timeSec: number, idx: number): void {
+/**
+ * Multi-joint athletic bowler action used for BOTH:
+ * - Far bowler running straight toward you (when BATting)
+ * - Foreground player bowler launching down pitch (when BOWLing)
+ */
+function drawArticulatedBowler(
+  ctx: CanvasRenderingContext2D,
+  cam: Cam,
+  worldPos: Vec3,
+  progress: number, // 0..0.58 runup | 0.58..0.78 gather bound | 0.78..1.05 release wheel | >1.05 follow-through
+  kitPrimary: string,
+  kitAccent: string,
+  trousersColor: string,
+  isForeground: boolean
+): void {
+  const base = project(worldPos, cam);
+  if (!base.visible) return;
+  const s = clamp(base.scale * 0.048, 0.42, isForeground ? 2.25 : 1.05);
+  const bx = base.x;
+
+  // Athletic vertical bound & stride cycle
+  const isRun = progress < 0.60;
+  const isGather = progress >= 0.60 && progress < 0.80;
+  const isRelease = progress >= 0.80 && progress < 1.06;
+  const isFollow = progress >= 1.06;
+
+  const stridePhase = progress * Math.PI * 10;
+  const gatherFrac = isGather ? (progress - 0.60) / 0.20 : 0;
+  const releaseFrac = isRelease ? (progress - 0.80) / 0.26 : 0;
+  const followFrac = isFollow ? clamp((progress - 1.06) / 0.55, 0, 1) : 0;
+
+  // Authentic bound leap right before delivery stride!
+  const jumpZ = isGather
+    ? Math.sin(gatherFrac * Math.PI) * 9.5 * s
+    : isRun
+      ? Math.abs(Math.sin(stridePhase)) * 2.2 * s
+      : 0;
+  const by = base.y - jumpZ;
+
+  // Torso pitch lean & subtle side-on coil
+  const torsoTilt = isRun
+    ? 2 * s
+    : isGather
+      ? -3 * s * gatherFrac
+      : isRelease
+        ? lerp(-3, 5, releaseFrac) * s
+        : lerp(5, 7, followFrac) * s;
+
+  // Ground shadow anchored strictly at ground level (base.y!)
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath();
+  ctx.ellipse(bx, base.y + 1, 13 * s, 4 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Legs (upper + knee + lower foot!)
+  const hipY = by - 26 * s;
+  const hipL = { x: bx - 4.5 * s, y: hipY };
+  const hipR = { x: bx + 4.5 * s, y: hipY };
+
+  if (isRun) {
+    const swing = Math.sin(stridePhase);
+    drawLimb(
+      ctx, hipL.x, hipL.y,
+      hipL.x - 2 * s, hipL.y + 12 * s - Math.max(0, swing) * 4 * s,
+      hipL.x - 1 * s, by - Math.max(0, swing) * 7 * s,
+      6.4 * s, trousersColor
+    );
+    drawLimb(
+      ctx, hipR.x, hipR.y,
+      hipR.x + 2 * s, hipR.y + 12 * s - Math.max(0, -swing) * 4 * s,
+      hipR.x + 1 * s, by - Math.max(0, -swing) * 7 * s,
+      6.4 * s, trousersColor
+    );
+  } else if (isGather) {
+    // Coiled back leg bent, front knee driving high!
+    drawLimb(ctx, hipL.x, hipL.y, hipL.x - 6 * s, hipL.y + 10 * s, hipL.x - 4 * s, by - 8 * s * gatherFrac, 6.5 * s, trousersColor);
+    drawLimb(ctx, hipR.x, hipR.y, hipR.x + 4 * s, hipR.y + 14 * s, hipR.x + 5 * s, by - 2 * s, 6.5 * s, trousersColor);
+  } else if (isRelease) {
+    // Classic braced front leg plant + dragging back toe!
+    drawLimb(ctx, hipL.x, hipL.y, hipL.x - 8 * s, hipL.y + 13 * s, hipL.x - 11 * s, by, 6.6 * s, trousersColor);
+    drawLimb(ctx, hipR.x, hipR.y, hipR.x + 7 * s, hipR.y + 13 * s, hipR.x + 10 * s, by - 2 * s, 6.4 * s, trousersColor);
+  } else {
+    // Follow-through lunge stride past popping crease
+    drawLimb(ctx, hipL.x, hipL.y, hipL.x - 7 * s, hipL.y + 14 * s, hipL.x - 8 * s, by, 6.5 * s, trousersColor);
+    drawLimb(ctx, hipR.x, hipR.y, hipR.x + 9 * s, hipR.y + 10 * s, hipR.x + 13 * s, by - 4 * s * (1 - followFrac), 6.4 * s, trousersColor);
+  }
+
+  // Torso (athletic tapered shoulders & waist)
+  const shoulderY = by - 49 * s;
+  const torsoCx = bx + torsoTilt * 0.5;
+  ctx.fillStyle = kitPrimary;
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = Math.max(1.2, 2.0 * s);
+  ctx.beginPath();
+  ctx.moveTo(torsoCx - 11 * s, shoulderY);
+  ctx.lineTo(torsoCx + 11 * s, shoulderY);
+  ctx.lineTo(bx + 8 * s, hipY + 2 * s);
+  ctx.lineTo(bx - 8 * s, hipY + 2 * s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Accent chevron / side stripe on jersey
+  ctx.fillStyle = kitAccent;
+  ctx.beginPath();
+  ctx.moveTo(torsoCx - 9 * s, shoulderY + 6 * s);
+  ctx.lineTo(torsoCx, shoulderY + 12 * s);
+  ctx.lineTo(torsoCx + 9 * s, shoulderY + 6 * s);
+  ctx.lineTo(torsoCx + 9 * s, shoulderY + 9.5 * s);
+  ctx.lineTo(torsoCx, shoulderY + 15.5 * s);
+  ctx.lineTo(torsoCx - 9 * s, shoulderY + 9.5 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  if (isForeground) {
+    ctx.fillStyle = '#f4f7f5';
+    ctx.font = `800 ${Math.round(10.5 * s)}px "Barlow Condensed", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('9', torsoCx, hipY - 5 * s);
+  }
+
+  // Head + athletic cap/hair
+  const headX = torsoCx + torsoTilt * 0.35;
+  const headY = shoulderY - 8.5 * s;
+  ctx.fillStyle = '#c88d67';
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = Math.max(1.1, 1.8 * s);
+  ctx.beginPath();
+  ctx.arc(headX, headY, 7.6 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isForeground ? '#0f2c56' : '#18242e';
+  ctx.beginPath();
+  if (isForeground) {
+    // Seen from behind facing down pitch: full cap + subtle neck skin sliver at base
+    ctx.arc(headX, headY - 0.8 * s, 7.6 * s, 0, Math.PI * 2);
+  } else {
+    ctx.arc(headX, headY - 2.0 * s, 7.6 * s, Math.PI, Math.PI * 2);
+  }
+  ctx.fill();
+
+  // Dual-arm authentic bowling action!
+  const lSh = { x: torsoCx - 10 * s, y: shoulderY + 2 * s };
+  const rSh = { x: torsoCx + 10 * s, y: shoulderY + 2 * s };
+  const skinCol = '#c88d67';
+  let ballHand: { x: number; y: number } | null = null;
+
+  if (isRun) {
+    const pump = Math.sin(stridePhase);
+    // Natural sprint arm pump with bent elbows
+    drawLimb(ctx, lSh.x, lSh.y, lSh.x - 5 * s, lSh.y + 8 * s, lSh.x - 2 * s, lSh.y + (3 - pump * 8) * s, 4.4 * s, skinCol);
+    const rhx = rSh.x + 2 * s;
+    const rhy = rSh.y + (3 + pump * 8) * s;
+    drawLimb(ctx, rSh.x, rSh.y, rSh.x + 5 * s, rSh.y + 8 * s, rhx, rhy, 4.4 * s, skinCol);
+    ballHand = { x: rhx, y: rhy };
+  } else if (isGather) {
+    // Non-bowling LEFT arm drives HIGH toward the sky!
+    drawLimb(
+      ctx, lSh.x, lSh.y,
+      lSh.x - 5 * s, lSh.y - 10 * s * gatherFrac,
+      lSh.x - 3 * s, lSh.y - 22 * s * gatherFrac,
+      4.5 * s, skinCol
+    );
+    // Bowling RIGHT arm coils DOWN & BACK with ball loaded!
+    const rhx = rSh.x + lerp(4, 12, gatherFrac) * s;
+    const rhy = rSh.y + lerp(8, 12, gatherFrac) * s;
+    drawLimb(ctx, rSh.x, rSh.y, rSh.x + 7 * s, rSh.y + 4 * s, rhx, rhy, 4.5 * s, skinCol);
+    ballHand = { x: rhx, y: rhy };
+  } else if (isRelease) {
+    // Left arm TUCKS sharply down across ribs
+    drawLimb(
+      ctx, lSh.x, lSh.y,
+      lSh.x - 6 * s, lSh.y + lerp(-8, 10, releaseFrac) * s,
+      lSh.x - 3 * s, lSh.y + lerp(-22, 16, releaseFrac) * s,
+      4.5 * s, skinCol
+    );
+    // Right bowling arm WHEELS cleanly OVER THE TOP clear of head!
+    const arcAng = lerp(Math.PI * 0.45, -Math.PI * 0.44, releaseFrac);
+    const armLen = 22 * s;
+    const midX = rSh.x + 3 * s + Math.cos(arcAng) * armLen * 0.52;
+    const midY = rSh.y + Math.sin(arcAng) * armLen * 0.52;
+    const tipX = rSh.x + 3 * s + Math.cos(arcAng) * armLen;
+    const tipY = rSh.y + Math.sin(arcAng) * armLen;
+    drawLimb(ctx, rSh.x, rSh.y, midX, midY, tipX, tipY, 4.6 * s, skinCol);
+    if (releaseFrac < 0.72) {
+      ballHand = { x: tipX, y: tipY };
+    }
+  } else {
+    // Crisp follow-through arm whip across left hip!
+    drawLimb(ctx, lSh.x, lSh.y, lSh.x - 7 * s, lSh.y + 11 * s, lSh.x - 5 * s, lSh.y + 18 * s, 4.4 * s, skinCol);
+    const crossX = lerp(rSh.x + 3 * s, lSh.x - 3 * s, followFrac);
+    const crossY = lerp(rSh.y - 16 * s, hipY + 3 * s, followFrac);
+    drawLimb(ctx, rSh.x, rSh.y, lerp(rSh.x, torsoCx, followFrac), rSh.y + 6 * s, crossX, crossY, 4.5 * s, skinCol);
+  }
+
+  // Show glossy crimson ball right inside the bowler's hand before release!
+  if (ballHand && !isFollow) {
+    ctx.fillStyle = '#c93832';
+    ctx.strokeStyle = '#0a151c';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(ballHand.x, ballHand.y, Math.max(2.6, 3.6 * s), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Multi-joint articulated batter used for BOTH foreground player & far AI batter!
+ */
+function drawArticulatedBatter(
+  ctx: CanvasRenderingContext2D,
+  cam: Cam,
+  worldPos: Vec3,
+  state: StickGameState,
+  kitPrimary: string,
+  kitAccent: string,
+  helmetCol: string,
+  isForeground: boolean
+): void {
+  const base = project(worldPos, cam);
+  if (!base.visible) return;
+  const s = clamp(base.scale * 0.044, 0.45, isForeground ? 2.25 : 1.05);
+  const idleTap = state.batterSwingSide ? 0 : Math.sin(state.timeSec * 4.5) * 2.2 * s;
+  const stepShift =
+    state.batterSwingSide && state.batterStepKind === 'FRONT'
+      ? 4 * s
+      : state.batterSwingSide && state.batterStepKind === 'BACK'
+        ? -4 * s
+        : 0;
+
+  let swingCurve = 0;
+  let batTipDx = 24 * s;
+  let batTipDy = 12 * s + idleTap;
+  let torsoLean = 0;
+  let smearAlpha = 0;
+
+  if (state.batterSwingSide) {
+    const p = state.batterSwingProgress;
+    const snap = Math.sin(Math.min(1, p * 1.45) * Math.PI * 0.5);
+    smearAlpha = p > 0.08 && p < 0.72 ? (1 - p) * 0.72 : 0;
+
+    if (state.batterSwingSide === 'LEFT') {
+      swingCurve = -snap;
+      torsoLean = -6 * s * snap;
+      batTipDx = lerp(26, -64, snap) * s;
+      batTipDy = lerp(-24, -18, snap) * s;
+    } else if (state.batterSwingSide === 'RIGHT') {
+      swingCurve = snap;
+      torsoLean = 6 * s * snap;
+      batTipDx = lerp(-12, 68, snap) * s;
+      batTipDy = lerp(-26, -8, snap) * s;
+    } else {
+      swingCurve = 0;
+      torsoLean = 2 * s * snap;
+      batTipDx = lerp(18, 12, snap) * s;
+      batTipDy = lerp(10, -76, snap) * s;
+    }
+  }
+
+  const bx = base.x;
+  const by = base.y + stepShift * 0.45;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath();
+  ctx.ellipse(bx + 2 * s, by + 2 * s, 19 * s, 5.5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Articulated legs + white batting pads
+  drawLimb(ctx, bx - 7 * s, by - 36 * s, bx - 12 * s + torsoLean * 0.3, by - 18 * s, bx - 10 * s, by, 7.6 * s, '#f4f7f5');
+  drawLimb(ctx, bx + 7 * s, by - 36 * s, bx + 11 * s + torsoLean * 0.5, by - 18 * s, bx + 11 * s, by, 7.6 * s, '#f4f7f5');
+
+  // Pad straps
+  ctx.strokeStyle = kitPrimary;
+  ctx.lineWidth = Math.max(1.4, 2.2 * s);
+  ctx.beginPath();
+  ctx.moveTo(bx - 16 * s, by - 17 * s);
+  ctx.lineTo(bx - 7 * s, by - 17 * s);
+  ctx.moveTo(bx + 6 * s, by - 17 * s);
+  ctx.lineTo(bx + 15 * s, by - 17 * s);
+  ctx.stroke();
+
+  // Jersey torso
+  const tCx = bx + torsoLean * 0.5;
+  ctx.fillStyle = kitPrimary;
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = Math.max(1.2, 2.1 * s);
+  ctx.beginPath();
+  ctx.roundRect(tCx - 13.5 * s, by - 66 * s, 27 * s, 33 * s, 6 * s);
+  ctx.fill();
+  ctx.stroke();
+
+  // High chevron + clean separated #7
+  ctx.fillStyle = kitAccent;
+  ctx.beginPath();
+  ctx.moveTo(tCx - 11 * s, by - 62 * s);
+  ctx.lineTo(tCx, by - 55 * s);
+  ctx.lineTo(tCx + 11 * s, by - 62 * s);
+  ctx.lineTo(tCx + 11 * s, by - 58 * s);
+  ctx.lineTo(tCx, by - 51 * s);
+  ctx.lineTo(tCx - 11 * s, by - 58 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  if (isForeground) {
+    ctx.fillStyle = '#f4f7f5';
+    ctx.font = `800 ${Math.round(12.5 * s)}px "Barlow Condensed", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('7', tCx, by - 37 * s);
+  }
+
+  // Arms to gloved hands
+  const handX = bx + (swingCurve * 16 + 10) * s + torsoLean * 0.6;
+  const handY = by - 44 * s + idleTap * 0.4;
+  drawLimb(ctx, tCx - 11 * s, by - 60 * s, (tCx - 11 * s + handX) * 0.5 - 3 * s, by - 50 * s, handX - 3 * s, handY, 5.0 * s, kitPrimary);
+  drawLimb(ctx, tCx + 11 * s, by - 60 * s, (tCx + 11 * s + handX) * 0.5 + 3 * s, by - 50 * s, handX + 3 * s, handY, 5.0 * s, kitPrimary);
+
+  // Tapered golden swing smear fan
+  if (smearAlpha > 0) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(245, 185, 66, ${smearAlpha})`;
+    ctx.lineWidth = 15 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (state.batterSwingSide === 'LEFT') {
+      ctx.arc(handX, handY, 39 * s, -0.3, Math.PI * 1.05, true);
+    } else if (state.batterSwingSide === 'RIGHT') {
+      ctx.arc(handX, handY, 39 * s, Math.PI * 0.9, -0.1, false);
+    } else {
+      ctx.arc(handX, handY, 45 * s, 0.25, -Math.PI * 0.52, true);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Crisp Willow Cricket Bat with spine edge highlight
+  const tipX = handX + batTipDx;
+  const tipY = handY + batTipDy;
+  ctx.strokeStyle = '#18242e';
+  ctx.lineWidth = Math.max(2.2, 4.2 * s);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(handX, handY);
+  ctx.lineTo(lerp(handX, tipX, 0.3), lerp(handY, tipY, 0.3));
+  ctx.stroke();
+
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = Math.max(4.5, 10.8 * s);
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.moveTo(lerp(handX, tipX, 0.28), lerp(handY, tipY, 0.28));
+  ctx.lineTo(tipX, tipY);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#f0d5a0';
+  ctx.lineWidth = Math.max(3, 7.6 * s);
+  ctx.stroke();
+
+  // Subtle spine ridge highlight
+  ctx.strokeStyle = 'rgba(255,250,235,0.65)';
+  ctx.lineWidth = Math.max(1, 2.0 * s);
+  ctx.stroke();
+
+  // Batting gloves
+  ctx.fillStyle = '#f4f7f5';
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(handX, handY, Math.max(2.6, 4.6 * s), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Helmet & subtle center stripe
+  const hCx = bx + torsoLean * 0.7;
+  const hCy = by - 77 * s;
+  ctx.fillStyle = helmetCol;
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = Math.max(1.2, 2.0 * s);
+  ctx.beginPath();
+  ctx.arc(hCx, hCy, 10.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = kitAccent;
+  ctx.lineWidth = Math.max(1.3, 2.5 * s);
+  ctx.beginPath();
+  ctx.moveTo(hCx, hCy - 10 * s);
+  ctx.lineTo(hCx, hCy + 10 * s);
+  ctx.stroke();
+
+  if (!isForeground) {
+    // Far batter faces camera: show crisp visor peak & grille bars
+    ctx.fillStyle = '#c88d67';
+    ctx.beginPath();
+    ctx.arc(hCx, hCy + 2.5 * s, 5.2 * s, 0, Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = '#d4dde3';
+    ctx.lineWidth = Math.max(1, 1.3 * s);
+    ctx.beginPath();
+    ctx.moveTo(hCx - 5 * s, hCy + 3 * s);
+    ctx.lineTo(hCx + 5 * s, hCy + 3 * s);
+    ctx.moveTo(hCx - 4 * s, hCy + 6 * s);
+    ctx.lineTo(hCx + 4 * s, hCy + 6 * s);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawWicketKeeper(ctx: CanvasRenderingContext2D, cam: Cam, role: 'BAT' | 'BOWL'): void {
+  if (role !== 'BOWL') return;
+  const base = project({ x: 0, y: PITCH_LENGTH_Y + 3.2, z: 0 }, cam);
+  if (!base.visible) return;
+  const s = clamp(base.scale * 0.042, 0.35, 0.9);
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.beginPath();
+  ctx.ellipse(base.x, base.y, 8 * s, 2.6 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Crouched keeper silhouette in navy
+  ctx.fillStyle = '#153e75';
+  ctx.strokeStyle = '#0a151c';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.roundRect(base.x - 6.5 * s, base.y - 18 * s, 13 * s, 12 * s, 3 * s);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f2c56';
+  ctx.beginPath();
+  ctx.arc(base.x, base.y - 23 * s, 4.5 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Keeper gloves
+  ctx.fillStyle = '#e0a943';
+  ctx.beginPath();
+  ctx.arc(base.x - 7 * s, base.y - 13 * s, 2.8 * s, 0, Math.PI * 2);
+  ctx.arc(base.x + 7 * s, base.y - 13 * s, 2.8 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFielder(
+  ctx: CanvasRenderingContext2D,
+  cam: Cam,
+  x: number,
+  y: number,
+  timeSec: number,
+  idx: number,
+  kitColor: string
+): void {
   const base = project({ x, y, z: 0 }, cam);
   if (!base.visible) return;
   const s = Math.max(0.28, base.scale * 0.045);
-  const bob = Math.sin(timeSec * 2.2 + idx) * 1.1 * s;
+  const bob = Math.sin(timeSec * 2.4 + idx) * 1.1 * s;
 
   ctx.save();
-  // Ground shadow
   ctx.fillStyle = 'rgba(0,0,0,0.22)';
   ctx.beginPath();
   ctx.ellipse(base.x, base.y, 7 * s, 2.5 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Legs
-  ctx.strokeStyle = '#b8292f';
-  ctx.lineWidth = Math.max(2, 3.2 * s);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(base.x - 2.6 * s, base.y);
-  ctx.lineTo(base.x - 1.5 * s, base.y - 10 * s + bob);
-  ctx.moveTo(base.x + 2.6 * s, base.y);
-  ctx.lineTo(base.x + 1.5 * s, base.y - 10 * s + bob);
-  ctx.stroke();
+  drawLimb(ctx, base.x - 2.5 * s, base.y - 10 * s + bob, base.x - 3.2 * s, base.y - 5 * s, base.x - 2.8 * s, base.y, 3 * s, kitColor);
+  drawLimb(ctx, base.x + 2.5 * s, base.y - 10 * s + bob, base.x + 3.2 * s, base.y - 5 * s, base.x + 2.8 * s, base.y, 3 * s, kitColor);
 
-  // Torso (red jersey)
-  ctx.fillStyle = '#c93832';
+  ctx.fillStyle = kitColor;
   ctx.strokeStyle = '#0a151c';
   ctx.lineWidth = Math.max(0.9, 1.2 * s);
   ctx.beginPath();
-  ctx.roundRect(base.x - 4.5 * s, base.y - 20 * s + bob, 9 * s, 11 * s, 2 * s);
+  ctx.roundRect(base.x - 4.8 * s, base.y - 20 * s + bob, 9.6 * s, 11 * s, 2 * s);
   ctx.fill();
   ctx.stroke();
 
-  // Head + white cap
   ctx.fillStyle = '#d49a73';
   ctx.beginPath();
-  ctx.arc(base.x, base.y - 24 * s + bob, 3.5 * s, 0, Math.PI * 2);
+  ctx.arc(base.x, base.y - 24 * s + bob, 3.6 * s, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#f4f7f5';
   ctx.beginPath();
-  ctx.arc(base.x, base.y - 25.5 * s + bob, 3.4 * s, Math.PI, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawFarBowler(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
-  const base = project({ x: state.bowlerX, y: state.bowlerY, z: 0 }, cam);
-  if (!base.visible) return;
-  const s = Math.max(0.45, base.scale * 0.048);
-  const running = state.phase === 'RUNUP';
-  const stride = running ? Math.sin(state.bowlerArmPhase * Math.PI * 6) : 0;
-  const bounce = running ? Math.abs(Math.cos(state.bowlerArmPhase * Math.PI * 6)) * 2.5 * s : Math.sin(state.timeSec * 3) * 0.8 * s;
-
-  ctx.save();
-  // Ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.beginPath();
-  ctx.ellipse(base.x, base.y, 10 * s, 3.6 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Legs
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = Math.max(3, 5.2 * s);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(base.x - 4 * s, base.y);
-  ctx.lineTo(base.x - 2.5 * s + stride * 3 * s, base.y - 13 * s - bounce);
-  ctx.moveTo(base.x + 4 * s, base.y);
-  ctx.lineTo(base.x + 2.5 * s - stride * 3 * s, base.y - 13 * s - bounce);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#f4f7f5';
-  ctx.lineWidth = Math.max(2, 3.4 * s);
-  ctx.stroke();
-
-  // Torso (red team bowling kit)
-  ctx.fillStyle = '#c93832';
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.roundRect(base.x - 7.5 * s, base.y - 28 * s - bounce, 15 * s, 16 * s, 3.5 * s);
-  ctx.fill();
-  ctx.stroke();
-
-  // Bowling arm cartwheel!
-  const armAngle = state.phase === 'IN_FLIGHT'
-    ? -0.4
-    : running
-      ? -Math.PI * 0.5 + state.bowlerArmPhase * Math.PI * 1.4
-      : 0.7;
-  const ax = base.x + 8 * s + Math.cos(armAngle) * 14 * s;
-  const ay = base.y - 25 * s - bounce + Math.sin(armAngle) * 14 * s;
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = Math.max(2.5, 4.6 * s);
-  ctx.beginPath();
-  ctx.moveTo(base.x + 7 * s, base.y - 25 * s - bounce);
-  ctx.lineTo(ax, ay);
-  ctx.stroke();
-  ctx.strokeStyle = '#d49a73';
-  ctx.lineWidth = Math.max(1.5, 3 * s);
-  ctx.stroke();
-
-  // Head
-  ctx.fillStyle = '#c98e68';
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(base.x, base.y - 34 * s - bounce, 5.2 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Hair/cap
-  ctx.fillStyle = '#18242e';
-  ctx.beginPath();
-  ctx.arc(base.x, base.y - 35.5 * s - bounce, 5.2 * s, Math.PI, Math.PI * 2);
+  ctx.arc(base.x, base.y - 25.5 * s + bob, 3.5 * s, Math.PI, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
 function drawUmpire(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
-  const base = project({ x: -0.95, y: BOWLER_RELEASE_Y + 2.2, z: 0 }, cam);
+  const uy = state.role === 'BAT' ? BOWLER_RELEASE_Y + 2.2 : 1.0;
+  const base = project({ x: -1.15, y: uy, z: 0 }, cam);
   if (!base.visible) return;
-  const s = Math.max(0.4, base.scale * 0.044);
+  const s = clamp(base.scale * 0.043, 0.38, 1.2);
   const sig = state.umpireSignal;
 
   ctx.save();
@@ -520,26 +1078,17 @@ function drawUmpire(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameSta
   ctx.ellipse(base.x, base.y, 8 * s, 2.8 * s, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Legs
-  ctx.strokeStyle = '#182028';
-  ctx.lineWidth = Math.max(2.4, 4.2 * s);
-  ctx.beginPath();
-  ctx.moveTo(base.x - 3 * s, base.y);
-  ctx.lineTo(base.x - 2 * s, base.y - 12 * s);
-  ctx.moveTo(base.x + 3 * s, base.y);
-  ctx.lineTo(base.x + 2 * s, base.y - 12 * s);
-  ctx.stroke();
+  drawLimb(ctx, base.x - 3 * s, base.y - 12 * s, base.x - 3 * s, base.y - 6 * s, base.x - 3 * s, base.y, 3.8 * s, '#182028');
+  drawLimb(ctx, base.x + 3 * s, base.y - 12 * s, base.x + 3 * s, base.y - 6 * s, base.x + 3 * s, base.y, 3.8 * s, '#182028');
 
-  // Coat
   ctx.fillStyle = '#e0a943';
   ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.roundRect(base.x - 6 * s, base.y - 25 * s, 12 * s, 14 * s, 2.5 * s);
   ctx.fill();
   ctx.stroke();
 
-  // Signal arms
   ctx.strokeStyle = '#e0a943';
   ctx.lineWidth = Math.max(2, 3.2 * s);
   ctx.lineCap = 'round';
@@ -555,7 +1104,7 @@ function drawUmpire(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameSta
     ctx.moveTo(base.x + 5 * s, base.y - 22 * s);
     ctx.lineTo(base.x + 6 * s, base.y - 38 * s);
     ctx.stroke();
-  } else if (sig === 'WIDE') {
+  } else if (sig === 'WIDE' || sig === 'NO_BALL') {
     ctx.beginPath();
     ctx.moveTo(base.x - 16 * s, base.y - 22 * s);
     ctx.lineTo(base.x + 16 * s, base.y - 22 * s);
@@ -568,7 +1117,6 @@ function drawUmpire(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameSta
     ctx.stroke();
   }
 
-  // Head + white sun hat
   ctx.fillStyle = '#c48a62';
   ctx.beginPath();
   ctx.arc(base.x, base.y - 30 * s, 4.2 * s, 0, Math.PI * 2);
@@ -580,240 +1128,112 @@ function drawUmpire(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameSta
   ctx.restore();
 }
 
-function drawBatter(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
-  // Iconic foreground Stick Cricket batter standing clearly right in front of camera!
-  const base = project({ x: -0.48, y: 0.72, z: 0 }, cam);
-  if (!base.visible) return;
-  const s = clamp(base.scale * 0.044, 1.0, 2.25);
-  const idleTap = state.batterSwingSide ? 0 : Math.sin(state.timeSec * 4.5) * 2.5 * s;
+function drawBowlTargetAndCue(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
+  // Bowling aim crosshair + dotted swing/spin arc when player is aiming!
+  if (state.role === 'BOWL' && (state.phase === 'BOWL_AIM' || state.phase === 'BOWL_RELEASE')) {
+    const targetView = toView({ x: state.bowlTargetX, y: state.bowlTargetY, z: 0.02 }, 'BOWL');
+    const bp = project(targetView, cam);
+    if (!bp.visible) return;
+    const lenLabel =
+      state.bowlTargetY <= 2.4
+        ? 'YORKER'
+        : state.bowlTargetY <= 4.5
+          ? 'FULL'
+          : state.bowlTargetY <= 7.5
+            ? 'GOOD'
+            : 'SHORT';
+    const col =
+      state.bowlTargetY <= 4.2 ? '#e03e36' : state.bowlTargetY >= 7.6 ? '#38bdf8' : '#f5b942';
 
-  // Bat angle & torso rotation based on raw finger swing!
-  let swingCurve = 0; // -1 = full left pull, +1 = full right cut/drive
-  let batTipDx = 24 * s;
-  let batTipDy = 12 * s + idleTap;
-  let torsoLean = 0;
-  let smearAlpha = 0;
-
-  if (state.batterSwingSide) {
-    const p = state.batterSwingProgress; // 0..1
-    const snap = Math.sin(Math.min(1, p * 1.45) * Math.PI * 0.5);
-    smearAlpha = p > 0.08 && p < 0.72 ? (1 - p) * 0.65 : 0;
-
-    if (state.batterSwingSide === 'LEFT') {
-      // Pull / flick to LEG (screen-LEFT!)
-      swingCurve = -snap;
-      torsoLean = -6 * s * snap;
-      batTipDx = lerp(26, -62, snap) * s;
-      batTipDy = lerp(-24, -18, snap) * s;
-    } else if (state.batterSwingSide === 'RIGHT') {
-      // Drive / cut to OFF (screen-RIGHT!)
-      swingCurve = snap;
-      torsoLean = 6 * s * snap;
-      batTipDx = lerp(-12, 68, snap) * s;
-      batTipDy = lerp(-26, -8, snap) * s;
-    } else {
-      // Straight loft right over the bowler's head!
-      swingCurve = 0;
-      torsoLean = 2 * s * snap;
-      batTipDx = lerp(18, 12, snap) * s;
-      batTipDy = lerp(10, -76, snap) * s;
-    }
-  }
-
-  const bx = base.x;
-  const by = base.y;
-
-  ctx.save();
-  // Ground shadow under boots
-  ctx.fillStyle = 'rgba(0,0,0,0.32)';
-  ctx.beginPath();
-  ctx.ellipse(bx + 2 * s, by + 2 * s, 20 * s, 6 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Legs + white batting pads
-  const drawLeg = (ox: number, kneeX: number, footX: number) => {
-    ctx.strokeStyle = '#0a151c';
-    ctx.lineWidth = 10.5 * s;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(bx + ox, by - 36 * s);
-    ctx.lineTo(bx + kneeX, by - 18 * s);
-    ctx.lineTo(bx + footX, by);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#f4f7f5';
-    ctx.lineWidth = 7.6 * s;
-    ctx.stroke();
-  };
-  drawLeg(-7 * s, -12 * s + torsoLean * 0.3, -10 * s);
-  drawLeg(7 * s, 11 * s + torsoLean * 0.5, 11 * s);
-
-  // Subtle knee pad straps
-  ctx.strokeStyle = '#153e75';
-  ctx.lineWidth = 2.1 * s;
-  ctx.beginPath();
-  ctx.moveTo(bx - 16 * s, by - 17 * s);
-  ctx.lineTo(bx - 7 * s, by - 17 * s);
-  ctx.moveTo(bx + 6 * s, by - 17 * s);
-  ctx.lineTo(bx + 15 * s, by - 17 * s);
-  ctx.stroke();
-
-  // Torso (semi-transparent slightly so stumps & incoming ball remain super clear!)
-  ctx.globalAlpha = 0.94;
-  ctx.fillStyle = '#153e75';
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 2.2 * s;
-  ctx.beginPath();
-  ctx.roundRect(bx - 13.5 * s + torsoLean * 0.5, by - 66 * s, 27 * s, 33 * s, 6 * s);
-  ctx.fill();
-  ctx.stroke();
-
-  // Gold broadcast chevron stripe on back of jersey
-  ctx.fillStyle = '#e0a943';
-  ctx.beginPath();
-  ctx.moveTo(bx - 11 * s + torsoLean * 0.5, by - 62 * s);
-  ctx.lineTo(bx + torsoLean * 0.5, by - 55 * s);
-  ctx.lineTo(bx + 11 * s + torsoLean * 0.5, by - 62 * s);
-  ctx.lineTo(bx + 11 * s + torsoLean * 0.5, by - 58 * s);
-  ctx.lineTo(bx + torsoLean * 0.5, by - 51 * s);
-  ctx.lineTo(bx - 11 * s + torsoLean * 0.5, by - 58 * s);
-  ctx.closePath();
-  ctx.fill();
-
-  // Jersey number
-  ctx.fillStyle = '#f4f7f5';
-  ctx.font = `800 ${Math.round(12.5 * s)}px "Barlow Condensed", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.fillText('7', bx + torsoLean * 0.5, by - 37 * s);
-
-  // Batting hands anchor
-  const handX = bx + (swingCurve * 16 + 10) * s + torsoLean * 0.6;
-  const handY = by - 44 * s + idleTap * 0.4;
-
-  // Arms connecting shoulders to gloved hands
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 7.4 * s;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(bx - 11 * s + torsoLean * 0.5, by - 60 * s);
-  ctx.lineTo(handX - 3 * s, handY);
-  ctx.moveTo(bx + 11 * s + torsoLean * 0.5, by - 60 * s);
-  ctx.lineTo(handX + 3 * s, handY);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#153e75';
-  ctx.lineWidth = 5.0 * s;
-  ctx.stroke();
-
-  // Golden/white bat motion smear arc on swing!
-  if (smearAlpha > 0) {
+    const rx = Math.max(10, 0.48 * bp.scale);
+    const ry = rx * 0.36;
     ctx.save();
-    ctx.strokeStyle = `rgba(245, 185, 66, ${smearAlpha})`;
-    ctx.lineWidth = 14 * s;
-    ctx.lineCap = 'round';
+    ctx.fillStyle = col;
+    ctx.globalAlpha = 0.24;
     ctx.beginPath();
-    if (state.batterSwingSide === 'LEFT') {
-      ctx.arc(handX, handY, 38 * s, -0.3, Math.PI * 1.05, true);
-    } else if (state.batterSwingSide === 'RIGHT') {
-      ctx.arc(handX, handY, 38 * s, Math.PI * 0.9, -0.1, false);
-    } else {
-      ctx.arc(handX, handY, 44 * s, 0.25, -Math.PI * 0.52, true);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
+    ctx.ellipse(bp.x, bp.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Iconic Wooden Cricket Bat!
-  const tipX = handX + batTipDx;
-  const tipY = handY + batTipDy;
-  // Handle
-  ctx.strokeStyle = '#18242e';
-  ctx.lineWidth = 4.2 * s;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(handX, handY);
-  ctx.lineTo(lerp(handX, tipX, 0.3), lerp(handY, tipY, 0.3));
-  ctx.stroke();
-
-  // Willow blade (thick crisp cream-gold plank with dark edge outline)
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 10.6 * s;
-  ctx.lineCap = 'butt';
-  ctx.beginPath();
-  ctx.moveTo(lerp(handX, tipX, 0.28), lerp(handY, tipY, 0.28));
-  ctx.lineTo(tipX, tipY);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#f0d5a0';
-  ctx.lineWidth = 7.4 * s;
-  ctx.stroke();
-
-  // Gloves
-  ctx.fillStyle = '#f4f7f5';
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(handX, handY, 4.8 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Helmet & subtle visor silhouette
-  ctx.fillStyle = '#0f2c56';
-  ctx.strokeStyle = '#0a151c';
-  ctx.lineWidth = 2 * s;
-  ctx.beginPath();
-  ctx.arc(bx + torsoLean * 0.7, by - 77 * s, 10.5 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Gold center helmet stripe
-  ctx.strokeStyle = '#e0a943';
-  ctx.lineWidth = 2.6 * s;
-  ctx.beginPath();
-  ctx.moveTo(bx + torsoLean * 0.7, by - 87 * s);
-  ctx.lineTo(bx + torsoLean * 0.7, by - 67 * s);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function drawTimingZoneCue(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
-  if (state.phase !== 'IN_FLIGHT' || !state.currentBall) return;
-  const ball = state.currentBall;
-  const u = state.phaseTime / ball.flightTimeSec;
-  if (u < 0.2) return;
-
-  // Show ultra-clean subtle bounce marker right where the ball pitches on clay
-  const bp = project({ x: ball.bouncePos.x, y: ball.bouncePos.y, z: 0.015 }, cam);
-  if (bp.visible) {
-    const col = ball.kind === 'YORKER' ? '#e03e36' : ball.kind === 'BOUNCER' ? '#38bdf8' : '#f5b942';
-    ctx.save();
+    ctx.globalAlpha = 0.94;
     ctx.strokeStyle = col;
-    ctx.globalAlpha = u < ball.bounceFrac ? 0.85 : 0.35;
-    ctx.lineWidth = 2.4;
-    const rx = Math.max(8, 0.42 * bp.scale);
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.ellipse(bp.x, bp.y, rx, rx * 0.35, 0, 0, Math.PI * 2);
+    ctx.ellipse(bp.x, bp.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Subtle swing/spin direction arrow leaving target spot toward far batter!
+    if (state.bowlStyle === 'SWING' || state.bowlStyle === 'SPIN') {
+      const endCurve = project(
+        toView({ x: state.bowlTargetX + state.bowlSwingDir * 0.72, y: 0.8, z: 0.1 }, 'BOWL'),
+        cam
+      );
+      if (endCurve.visible) {
+        ctx.strokeStyle = state.bowlStyle === 'SPIN' ? '#38bdf8' : '#f5b942';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(bp.x, bp.y);
+        ctx.quadraticCurveTo(
+          (bp.x + endCurve.x) * 0.5 + state.bowlSwingDir * 10,
+          (bp.y + endCurve.y) * 0.5,
+          endCurve.x,
+          endCurve.y
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Crisp length tag pill
+    ctx.font = '800 9px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(lenLabel).width + 10;
+    ctx.fillStyle = 'rgba(10, 21, 28, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(bp.x - tw * 0.5, bp.y + ry + 4, tw, 15, 4);
+    ctx.fill();
+    ctx.fillStyle = col;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lenLabel, bp.x, bp.y + ry + 11.5);
     ctx.restore();
+    return;
   }
 
-  // Subtle crease flash right as the ball reaches the hitting sweet spot!
-  if (u >= 0.74 && u <= 1.06) {
-    const a = project({ x: -1.1, y: 0.72, z: 0.02 }, cam);
-    const b = project({ x: 1.1, y: 0.72, z: 0.02 }, cam);
-    if (a.visible && b.visible) {
-      const dist = Math.abs(u - 0.94);
-      const alpha = clamp(1 - dist / 0.2, 0.1, 0.85);
+  // Batting bounce ring & glowing crease sweet-spot cue
+  if (state.role === 'BAT' && state.phase === 'IN_FLIGHT' && state.currentBall) {
+    const ball = state.currentBall;
+    const u = state.phaseTime / ball.flightTimeSec;
+    if (u < 0.2) return;
+
+    const bp = project({ x: ball.bouncePos.x, y: ball.bouncePos.y, z: 0.015 }, cam);
+    if (bp.visible) {
+      const col = ball.kind === 'YORKER' ? '#e03e36' : ball.kind === 'BOUNCER' ? '#38bdf8' : '#f5b942';
       ctx.save();
-      ctx.strokeStyle = `rgba(245, 185, 66, ${alpha})`;
-      ctx.lineWidth = 5;
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = u < ball.bounceFrac ? 0.88 : 0.32;
+      ctx.lineWidth = 2.4;
+      const rx = Math.max(8, 0.42 * bp.scale);
       ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
+      ctx.ellipse(bp.x, bp.y, rx, rx * 0.35, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    }
+
+    if (u >= 0.74 && u <= 1.06) {
+      const a = project({ x: -1.1, y: 0.72, z: 0.02 }, cam);
+      const b = project({ x: 1.1, y: 0.72, z: 0.02 }, cam);
+      if (a.visible && b.visible) {
+        const dist = Math.abs(u - 0.94);
+        const alpha = clamp(1 - dist / 0.2, 0.1, 0.85);
+        ctx.save();
+        ctx.strokeStyle = `rgba(245, 185, 66, ${alpha})`;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 }
@@ -821,18 +1241,17 @@ function drawTimingZoneCue(ctx: CanvasRenderingContext2D, cam: Cam, state: Stick
 function drawBallAndTrail(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
   if (!state.ballVisible) return;
 
-  // Motion ribbon trail
   if (state.ballTrail.length >= 2) {
     ctx.save();
     ctx.lineCap = 'round';
     for (let i = 1; i < state.ballTrail.length; i++) {
-      const prev = project(state.ballTrail[i - 1]!, cam);
-      const cur = project(state.ballTrail[i]!, cam);
+      const prev = project(toView(state.ballTrail[i - 1]!, state.role), cam);
+      const cur = project(toView(state.ballTrail[i]!, state.role), cam);
       if (!prev.visible || !cur.visible) continue;
       const frac = i / state.ballTrail.length;
       ctx.strokeStyle =
         state.phase === 'BALL_HIT'
-          ? `rgba(245, 185, 66, ${frac * 0.78})`
+          ? `rgba(245, 185, 66, ${frac * 0.8})`
           : `rgba(255, 255, 255, ${frac * 0.65})`;
       ctx.lineWidth = Math.max(1.5, frac * 6.5);
       ctx.beginPath();
@@ -843,10 +1262,9 @@ function drawBallAndTrail(ctx: CanvasRenderingContext2D, cam: Cam, state: StickG
     ctx.restore();
   }
 
-  // Ground shadow directly below ball (key visual cue for reading bounce height & length!)
-  const sp = project(state.ballShadowPos, cam);
+  const sp = project(toView(state.ballShadowPos, state.role), cam);
   if (sp.visible) {
-    const hFade = clamp(1 - state.ballPos.z * 0.12, 0.18, 0.55);
+    const hFade = clamp(1 - state.ballPos.z * 0.12, 0.18, 0.56);
     const sr = Math.max(3.5, 0.12 * sp.scale);
     ctx.fillStyle = `rgba(0,0,0,${hFade})`;
     ctx.beginPath();
@@ -854,12 +1272,10 @@ function drawBallAndTrail(ctx: CanvasRenderingContext2D, cam: Cam, state: StickG
     ctx.fill();
   }
 
-  // Bright glossy crimson leather cricket ball (unmistakable contrast against grass & sky!)
-  const bp = project(state.ballPos, cam);
+  const bp = project(toView(state.ballPos, state.role), cam);
   if (bp.visible) {
     const r = clamp(0.068 * bp.scale, 4.5, 14);
     ctx.save();
-    // Subtle dark halo for clarity at speed
     ctx.fillStyle = 'rgba(10, 21, 28, 0.45)';
     ctx.beginPath();
     ctx.arc(bp.x, bp.y, r + 1.5, 0, Math.PI * 2);
@@ -874,7 +1290,6 @@ function drawBallAndTrail(ctx: CanvasRenderingContext2D, cam: Cam, state: StickG
     ctx.arc(bp.x, bp.y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp white spinning seam
     ctx.strokeStyle = 'rgba(244, 247, 245, 0.9)';
     ctx.lineWidth = Math.max(1, r * 0.16);
     const ang = state.timeSec * 22;
@@ -886,9 +1301,8 @@ function drawBallAndTrail(ctx: CanvasRenderingContext2D, cam: Cam, state: StickG
 }
 
 function drawParticlesAndTimber(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
-  // Flying stumps/bails when bowled!
   for (const t of state.timber) {
-    const p = project(t.pos, cam);
+    const p = project(toView(t.pos, state.role), cam);
     if (!p.visible) continue;
     const lenPx = Math.max(6, t.len * p.scale);
     ctx.save();
@@ -905,11 +1319,10 @@ function drawParticlesAndTimber(ctx: CanvasRenderingContext2D, cam: Cam, state: 
   }
 
   for (const pt of state.particles) {
-    const p = project({ x: pt.x, y: pt.y, z: pt.z }, cam);
+    const p = project(toView({ x: pt.x, y: pt.y, z: pt.z }, state.role), cam);
     if (!p.visible) continue;
-    const alpha = clamp(1 - pt.age / pt.maxAge, 0, 1);
     ctx.fillStyle = pt.color;
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = clamp(1 - pt.age / pt.maxAge, 0, 1);
     ctx.beginPath();
     ctx.arc(p.x, p.y, Math.max(1.8, pt.size * p.scale), 0, Math.PI * 2);
     ctx.fill();
@@ -919,7 +1332,7 @@ function drawParticlesAndTimber(ctx: CanvasRenderingContext2D, cam: Cam, state: 
 
 function drawBanner(ctx: CanvasRenderingContext2D, w: number, h: number, state: StickGameState): void {
   const b = state.banner;
-  if (!b || state.phase === 'GAME_OVER' || state.phase === 'MENU') return;
+  if (!b || state.phase === 'GAME_OVER' || state.phase === 'MENU' || state.phase === 'INNINGS_BREAK') return;
 
   const pop = Math.min(1, b.age / 0.14);
   const fade = b.age > b.duration - 0.2 ? Math.max(0, (b.duration - b.age) / 0.2) : 1;
@@ -947,14 +1360,6 @@ function drawBanner(ctx: CanvasRenderingContext2D, w: number, h: number, state: 
   ctx.restore();
 }
 
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
 export function renderStickScene(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -964,34 +1369,61 @@ export function renderStickScene(
   const cam = buildCam(state, w, h);
   const horizonPt = project({ x: 0, y: 120, z: 0 }, cam);
   const horizonY = horizonPt.visible ? clamp(horizonPt.y, h * 0.24, h * 0.44) : h * 0.36;
+  const excitement =
+    state.pendingOutcome?.isBoundarySix || state.pendingOutcome?.isWicket
+      ? 1
+      : state.pendingOutcome?.isBoundaryFour
+        ? 0.7
+        : 0.1;
 
   ctx.clearRect(0, 0, w, h);
-  drawSkyAndStadium(ctx, w, h, horizonY, state.timeSec);
+  drawSkyAndStadium(ctx, w, h, horizonY, state.timeSec, excitement);
   drawOutfieldAndPitch(ctx, cam);
-  drawTimingZoneCue(ctx, cam, state);
+  drawBowlTargetAndCue(ctx, cam, state);
 
-  // Far stumps + Umpire + Fielders + Bowler
-  drawStumpSet(ctx, cam, 20.12, '#f0d5a0');
-  drawUmpire(ctx, cam, state);
+  const farStumpsBroken = state.stumpsBroken && state.stumpsBrokenAtFarEnd;
+  const nearStumpsBroken = state.stumpsBroken && !state.stumpsBrokenAtFarEnd;
+
+  // Far stumps
+  if (!farStumpsBroken) {
+    drawStumpSet(ctx, cam, PITCH_LENGTH_Y, '#f0d5a0');
+  }
+
+  // Far-end fielders (red when batting, navy when bowling!)
+  const fieldingColor = state.role === 'BAT' ? '#c93832' : '#153e75';
   for (const f of state.fielders) {
-    drawFielder(ctx, cam, f.x, f.y, state.timeSec, f.jerseyIdx);
-  }
-  drawFarBowler(ctx, cam, state);
-
-  // Near stumps behind/under batter (shatter when bowled!)
-  if (!state.stumpsBroken) {
-    drawStumpSet(ctx, cam, 0, '#f0d5a0');
+    drawFielder(ctx, cam, f.x, f.y, state.timeSec, f.jerseyIdx, fieldingColor);
   }
 
-  // Ball before batter if ball is still in front (or after batter if behind)
-  const ballBehindBatter = state.ballPos.y < 0.7;
-  if (!ballBehindBatter) {
-    drawBallAndTrail(ctx, cam, state);
-  }
+  drawUmpire(ctx, cam, state);
+  drawWicketKeeper(ctx, cam, state.role);
 
-  drawBatter(ctx, cam, state);
+  if (state.role === 'BAT') {
+    // Player batting foreground, AI bowling far end!
+    const bowlerY = lerp(BOWLER_START_Y, BOWLER_RELEASE_Y, Math.min(1, state.bowlerProgress)) - Math.max(0, state.bowlerProgress - 1) * 3.0;
+    drawArticulatedBowler(ctx, cam, { x: state.bowlerX, y: bowlerY, z: 0 }, state.bowlerProgress, '#c93832', '#f4f7f5', '#f4f7f5', false);
 
-  if (ballBehindBatter) {
+    if (!nearStumpsBroken) {
+      drawStumpSet(ctx, cam, 0, '#f0d5a0');
+    }
+
+    const ballBehindBatter = state.ballPos.y < 0.7;
+    if (!ballBehindBatter) drawBallAndTrail(ctx, cam, state);
+    drawArticulatedBatter(ctx, cam, { x: -0.48, y: 0.72, z: 0 }, state, '#153e75', '#e0a943', '#0f2c56', true);
+    if (ballBehindBatter) drawBallAndTrail(ctx, cam, state);
+  } else {
+    // BOWL MODE: AI batter far end (slightly offset so stumps remain readable), player's articulated bowler foreground!
+    drawArticulatedBatter(ctx, cam, { x: -0.58, y: PITCH_LENGTH_Y - 0.72, z: 0 }, state, '#c93832', '#f4f7f5', '#7d1a1f', false);
+
+    if (!nearStumpsBroken) {
+      drawStumpSet(ctx, cam, 0, '#f0d5a0');
+    }
+
+    const fgBowlerY =
+      state.phase === 'BOWL_AIM'
+        ? 0.9
+        : lerp(0.9, 1.35, Math.min(1, state.bowlerProgress)) + Math.max(0, state.bowlerProgress - 1) * 1.9;
+    drawArticulatedBowler(ctx, cam, { x: state.bowlerX, y: fgBowlerY, z: 0 }, state.bowlerProgress, '#153e75', '#e0a943', '#f4f7f5', true);
     drawBallAndTrail(ctx, cam, state);
   }
 
