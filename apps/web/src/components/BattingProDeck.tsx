@@ -24,6 +24,14 @@ interface BattingProDeckProps {
   lastFootworkFeedback?: 'SYNERGY' | 'NEUTRAL' | 'MISMATCH' | null;
   lastTimingGrade?: string | null;
   isFreeHit?: boolean;
+  incomingHint?: {
+    pitchX: number;
+    pitchY: number;
+    deliveryLabel: string;
+    isPace: boolean;
+  } | null;
+  timingProgressRef?: { current: number | null };
+  externalSwingTrigger?: number;
   onSubmitBat: (input: BatInput) => void;
 }
 
@@ -55,6 +63,9 @@ export function BattingProDeck({
   lastFootworkFeedback = null,
   lastTimingGrade = null,
   isFreeHit = false,
+  incomingHint = null,
+  timingProgressRef,
+  externalSwingTrigger = 0,
   onSubmitBat,
 }: BattingProDeckProps) {
   const [shotAngleDeg, setShotAngleDeg] = useState<number>(35);
@@ -65,6 +76,8 @@ export function BattingProDeck({
   const [runPhaseMode, setRunPhaseMode] = useState<boolean>(false);
   const [timingCursor, setTimingCursor] = useState<number>(0);
   const timingDirRef = useRef<1 | -1>(1);
+  const timingCursorRef = useRef<number>(0);
+  const lastSwingTriggerRef = useRef<number>(externalSwingTrigger);
   const wheelRef = useRef<SVGSVGElement | null>(null);
   const draggingRef = useRef(false);
 
@@ -77,14 +90,17 @@ export function BattingProDeck({
   }, [shotPace, specialUnlocked]);
 
   useEffect(() => {
-    if (disabled || submitting) return;
+    if (disabled || submitting) {
+      if (timingProgressRef) timingProgressRef.current = null;
+      return;
+    }
     let rafId = 0;
     let last = performance.now();
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       setTimingCursor((prev) => {
-        let next = prev + timingDirRef.current * dt * 1.32;
+        let next = prev + timingDirRef.current * dt * 1.18;
         if (next >= 1) {
           next = 1;
           timingDirRef.current = -1;
@@ -92,13 +108,20 @@ export function BattingProDeck({
           next = -1;
           timingDirRef.current = 1;
         }
+        timingCursorRef.current = next;
+        if (timingProgressRef) {
+          timingProgressRef.current = clamp(1 - Math.abs(next), 0, 1);
+        }
         return next;
       });
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [disabled, submitting]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (timingProgressRef) timingProgressRef.current = null;
+    };
+  }, [disabled, submitting, timingProgressRef]);
 
   const fielderAngles = useMemo(
     () =>
@@ -159,7 +182,7 @@ export function BattingProDeck({
 
   const handlePlayShot = () => {
     if (disabled || submitting) return;
-    const timingDeltaMs = Math.round(timingCursor * 165);
+    const timingDeltaMs = Math.round(timingCursorRef.current * 165);
     soundEngine.playUiTick();
     void hapticImpact(shotPace === 'POWER_LOFT' ? 'MEDIUM' : 'LIGHT');
     onSubmitBat({
@@ -173,6 +196,22 @@ export function BattingProDeck({
     setTriggerDive(false);
     setRunPhaseMode(false);
   };
+
+  useEffect(() => {
+    if (externalSwingTrigger !== lastSwingTriggerRef.current) {
+      lastSwingTriggerRef.current = externalSwingTrigger;
+      handlePlayShot();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalSwingTrigger]);
+
+  const recommendedFootwork: FootworkChoice | null = incomingHint
+    ? incomingHint.pitchY <= 4.2
+      ? 'FRONT_FOOT'
+      : incomingHint.pitchY >= 7.2
+        ? 'BACK_FOOT'
+        : null
+    : null;
 
   const confPct = clamp(Math.round(confidence), 0, 100);
   const inSweetSpot = Math.abs(timingCursor) <= 0.24;
@@ -217,13 +256,34 @@ export function BattingProDeck({
       aria-label="Batting Control Deck"
       className="shrink-0 w-full bg-broadcast-900 border-t border-white/10 px-3 pt-2 pb-safe flex flex-col gap-2 animate-deck-enter select-none"
     >
-      {/* Top strip: Shot name + slim power bar + minimal toggle */}
+      {/* Top strip: Shot name + incoming length pill + slim power bar + minimal toggle */}
       <div className="flex items-center justify-between gap-2 h-6">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <span className="font-display font-bold text-[15px] tracking-[0.04em] uppercase text-willow-gold whitespace-nowrap truncate">
+        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+          <span className="font-display font-bold text-[15px] tracking-[0.04em] uppercase text-willow-gold whitespace-nowrap shrink-0">
             {zoneLabel}
           </span>
-          {!minimalHud && (
+          {incomingHint && (
+            <span
+              className="rounded-chip px-1.5 py-0.5 font-mono text-[8px] font-bold uppercase shrink-0"
+              style={{
+                backgroundColor:
+                  incomingHint.pitchY <= 4.2
+                    ? 'rgba(224,62,54,0.22)'
+                    : incomingHint.pitchY >= 7.2
+                      ? 'rgba(56,189,248,0.22)'
+                      : 'rgba(245,185,66,0.22)',
+                color:
+                  incomingHint.pitchY <= 4.2
+                    ? '#f06861'
+                    : incomingHint.pitchY >= 7.2
+                      ? '#38bdf8'
+                      : '#f5b942',
+              }}
+            >
+              {incomingHint.deliveryLabel} · {incomingHint.isPace ? 'Pace' : 'Spin'}
+            </span>
+          )}
+          {!minimalHud && !incomingHint && (
             <div
               className="relative flex-1 max-w-[96px] h-[5px] rounded-full bg-broadcast-950 overflow-hidden"
               title={`Batter confidence ${confPct}/100 (65 unlocks Special)`}
@@ -483,6 +543,7 @@ export function BattingProDeck({
               <div className="grid grid-cols-3 gap-1">
                 {FOOTWORK_OPTIONS.map((opt) => {
                   const active = footwork === opt.id;
+                  const isRec = recommendedFootwork === opt.id;
                   return (
                     <button
                       key={opt.id}
@@ -492,12 +553,17 @@ export function BattingProDeck({
                         setFootwork(opt.id);
                         void hapticSelection();
                       }}
-                      className={`btn-detent h-8 rounded-chip font-sans text-[10px] font-bold border transition-colors ${
+                      className={`btn-detent relative h-8 rounded-chip font-sans text-[10px] font-bold border transition-colors ${
                         active
                           ? `bg-broadcast-700 text-chalk ${footworkRing}`
-                          : 'bg-broadcast-950/70 text-chalk-dim border-border-subtle hover:text-chalk'
+                          : isRec
+                            ? 'bg-broadcast-950/90 text-umpire-green border-umpire-green/50 hover:text-chalk'
+                            : 'bg-broadcast-950/70 text-chalk-dim border-border-subtle hover:text-chalk'
                       }`}
                     >
+                      {isRec && (
+                        <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-umpire-green" />
+                      )}
                       {opt.label}
                     </button>
                   );

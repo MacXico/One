@@ -1,8 +1,21 @@
+import { useState } from 'react';
 import { ChevronRight, Flame, PackageOpen, Play, Trophy, Users, Award, ListOrdered, Wifi } from 'lucide-react';
-import { getBatById, getStadiumById } from '@pitchcraft/engine';
+import {
+  getBatById,
+  getStadiumById,
+  hashStringToSeed,
+  type MatchConfig,
+} from '@pitchcraft/engine';
+import { createLocalAiTransport } from '../transport/localAiTransport';
 import { useProfileStore } from '../store/profileStore';
 import { useMatchStore } from '../store/matchStore';
-import { CRATE_META, DIVISION_META, PITCH_LABELS } from '../lib/formatters';
+import {
+  CRATE_META,
+  DIVISION_META,
+  PITCH_LABELS,
+  buildAiTeamLineup,
+  buildUserTeamLineup,
+} from '../lib/formatters';
 import { AppHeader } from '../components/AppHeader';
 import { BottomNav } from '../components/BottomNav';
 import { StadiumSilhouetteBanner } from '../components/Icons';
@@ -12,6 +25,9 @@ export function HomeScreen() {
   const claimCrate = useProfileStore((s) => s.claimCrate);
   const setScreen = useMatchStore((s) => s.setScreen);
   const updateSetupDefaults = useMatchStore((s) => s.updateSetupDefaults);
+  const attachTransport = useMatchStore((s) => s.attachTransport);
+  const showToast = useMatchStore((s) => s.showToast);
+  const [instantLaunching, setInstantLaunching] = useState(false);
 
   const stadium = getStadiumById(profile.preferredStadiumId);
   const bat = getBatById(profile.equippedBatId);
@@ -34,7 +50,47 @@ export function HomeScreen() {
     setScreen('SETUP');
   };
 
+  const launchInstantSuperOver = async () => {
+    if (instantLaunching) return;
+    setInstantLaunching(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const matchId = `m-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const seed = hashStringToSeed(`${matchId}:${profile.playerId}:${nowIso}`);
+      const config: MatchConfig = {
+        matchId,
+        seed,
+        format: 'SUPER_OVER',
+        playMode: 'AI',
+        fairPlayMode: 'MY_SQUAD',
+        aiDifficulty: 'ROOKIE',
+        stadiumId: stadium.id,
+        pitchType: stadium.pitchType,
+        timeOfDay: 'DYNAMIC_DUSK_TO_NIGHT',
+        homeTeam: buildUserTeamLineup(profile, 'HOME', false),
+        awayTeam: buildAiTeamLineup('AWAY', 'ROOKIE', false),
+      };
+      updateSetupDefaults({
+        format: 'SUPER_OVER',
+        playMode: 'AI',
+        aiDifficulty: 'ROOKIE',
+        stadiumId: stadium.id,
+        pitchType: stadium.pitchType,
+      });
+      await attachTransport(createLocalAiTransport({ config, localSide: 'HOME' }));
+      setScreen('MATCH');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to start match.', 'ERROR');
+    } finally {
+      setInstantLaunching(false);
+    }
+  };
+
   const quickFormat = (format: 'SUPER_OVER' | 'FIVE_OVER' | 'T20') => {
+    if (format === 'SUPER_OVER') {
+      void launchInstantSuperOver();
+      return;
+    }
     updateSetupDefaults({
       format,
       playMode: 'AI',
@@ -102,10 +158,11 @@ export function HomeScreen() {
               <button
                 type="button"
                 data-testid="home-quick-superover-btn"
+                disabled={instantLaunching}
                 onClick={() => quickFormat('SUPER_OVER')}
-                className="btn-detent h-9 rounded-chip bg-broadcast-800 border border-border-subtle font-sans text-[11px] font-semibold text-chalk hover:border-willow-gold/60"
+                className="btn-detent h-9 rounded-chip bg-broadcast-800 border border-willow-gold/55 font-sans text-[11px] font-semibold text-willow-gold hover:bg-broadcast-700"
               >
-                Super Over
+                {instantLaunching ? 'Starting…' : '1-Tap Over'}
               </button>
               <button
                 type="button"

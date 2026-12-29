@@ -82,6 +82,12 @@ export interface MatchStoreState {
   jumbotronText: string | null;
   speedGunChip: { value: string; accent: 'CYAN' | 'GOLD' | 'RED' } | null;
   pendingBowlPreview: Partial<BowlInput> | null;
+  incomingPitchHint: {
+    pitchX: number;
+    pitchY: number;
+    deliveryLabel: string;
+    isPace: boolean;
+  } | null;
   timingRingProgress: number | null;
   activeDrsBall: BallEvent | null;
   opponentInfo: { displayName: string; elo: number } | null;
@@ -268,6 +274,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
               pendingCustomField: event.customField,
               innings,
             },
+            incomingPitchHint: event.pitchHint ?? null,
             submittingTurn: false,
           });
         }
@@ -340,6 +347,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
           ballAnimPhase: 'FLIGHT',
           isAnimatingBall: true,
           pendingBowlPreview: null,
+          incomingPitchHint: null,
           timingRingProgress: null,
           submittingTurn: false,
         });
@@ -382,6 +390,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
             label: event.label,
           },
           pendingBowlPreview: null,
+          incomingPitchHint: null,
         });
         break;
       }
@@ -466,6 +475,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
     jumbotronText: null,
     speedGunChip: null,
     pendingBowlPreview: null,
+    incomingPitchHint: null,
     timingRingProgress: null,
     activeDrsBall: null,
     opponentInfo: null,
@@ -505,6 +515,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
         jumbotronText: null,
         speedGunChip: null,
         pendingBowlPreview: null,
+        incomingPitchHint: null,
         timingRingProgress: null,
         rewardsClaimedMatchId: null,
         lastRewardBreakdown: null,
@@ -653,6 +664,7 @@ export const useMatchStore = create<MatchStoreState>((set, get) => {
         jumbotronText: null,
         speedGunChip: null,
         pendingBowlPreview: null,
+        incomingPitchHint: null,
         timingRingProgress: null,
         opponentInfo: null,
         rewardsClaimedMatchId: null,

@@ -38,6 +38,12 @@ export type TransportEvent =
       turnSeq: number;
       fieldPreset: FieldPresetId;
       customField?: FielderCoord[];
+      pitchHint?: {
+        pitchX: number;
+        pitchY: number;
+        deliveryLabel: string;
+        isPace: boolean;
+      };
     }
   | { type: 'BOWL_REVEALED'; turnSeq: number; bowl: BowlInput }
   | { type: 'BALL_RESOLVED'; ball: BallEvent; state: MatchState }

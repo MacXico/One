@@ -50,11 +50,11 @@ function getBasePose(
     }
 
     case 'DELIVERY_FOCUS': {
-      // Crisp tightened batting focus showing pitch-bounce ring, seam trajectory & batsman stance
+      // Balanced batting focus keeping full bowler runup, pitch bounce ring, seam line & striker visible
       return {
-        pos: { x: handOffset * 0.72, y: 34.5, z: 5.15 },
-        target: { x: 0, y: 3.4, z: 1.55 },
-        fovDeg: 33,
+        pos: { x: handOffset * 0.85, y: 40.5, z: 6.15 },
+        target: { x: 0, y: 6.8, z: 1.85 },
+        fovDeg: 38.5,
         rollDeg: 0,
       };
     }

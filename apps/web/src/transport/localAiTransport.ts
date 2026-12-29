@@ -18,8 +18,10 @@ import {
   deriveBallSeed,
   evaluateMilestones,
   forfeitMatch,
+  getCurrentBowler,
   getCurrentInnings,
   isMatchComplete,
+  isPaceBowler,
   redactDrsForClient,
   requestDrsReview,
   resolveBall,
@@ -253,11 +255,37 @@ class LocalAiTransport implements MatchTransport {
           turnSeq: this.state.turnSeq + 1,
           updatedAtIso: new Date().toISOString(),
         };
+        const currentBowler = getCurrentBowler(this.state);
+        const isPace = isPaceBowler(currentBowler.bowlerStyle);
+        const scatter =
+          this.difficulty === 'LEGEND'
+            ? { x: 0.28, y: 0.85 }
+            : this.difficulty === 'PRO'
+              ? { x: 0.16, y: 0.45 }
+              : { x: 0, y: 0 };
+        const hintSeed = Math.sin(this.nextSeed() * 0.0173);
+        const hintSeed2 = Math.cos(this.nextSeed() * 0.0291);
+        const hintX = Math.max(-1.35, Math.min(1.35, normalizedBowl.pitchX + hintSeed * scatter.x));
+        const hintY = Math.max(0, Math.min(11.5, normalizedBowl.pitchY + hintSeed2 * scatter.y));
+        const deliveryLabel =
+          normalizedBowl.pitchY <= 1.8
+            ? 'Yorker'
+            : normalizedBowl.pitchY <= 4.2
+              ? 'Full'
+              : normalizedBowl.pitchY <= 7.2
+                ? 'Good'
+                : 'Short';
         this.emit({
           type: 'BOWL_COMMITTED',
           turnSeq: this.state.turnSeq,
           fieldPreset: normalizedBowl.fieldPreset,
           customField: normalizedBowl.customField,
+          pitchHint: {
+            pitchX: hintX,
+            pitchY: hintY,
+            deliveryLabel,
+            isPace,
+          },
         });
         this.emit({ type: 'PHASE_CHANGED', phase: this.state.phase, turnSeq: this.state.turnSeq });
       });

@@ -121,6 +121,8 @@ export interface MatchCanvasProps {
   showPitchTimingRing: boolean;
   minimalHud: boolean;
   timingRingProgress?: number | null;
+  timingRingProgressRef?: { current: number | null };
+  pitchTargetLabel?: string | null;
   ballPhase?: BallAnimPhase;
   cameraModeOverride?: CameraMode;
   jumbotronText?: string | null;
@@ -492,10 +494,11 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
       let keeperClipT = (timeSec / keeperClip.durationSec) % 1;
       let holdingBall = true;
       let crowdExcitement = isTossPreview ? 0.25 : 0.08;
-      let ringProgress: number | null = p.timingRingProgress ?? null;
+      let ringProgress: number | null = p.timingRingProgressRef?.current ?? p.timingRingProgress ?? null;
       let showRing = !isTossPreview && p.showPitchTimingRing && Boolean(p.pendingBowlPreview?.pitchY !== undefined);
       let ringX = p.pendingBowlPreview?.pitchX ?? 0;
       let ringY = p.pendingBowlPreview?.pitchY ?? 5.5;
+      let ringLabel: string | null | undefined = p.pitchTargetLabel ?? null;
       let isTargetPreview = p.activeRole === 'BOWL';
       let jumbotronHeadline = isTossPreview ? 'COIN TOSS' : `${innings.runs}/${innings.wickets}`;
       let jumbotronSubline = isTossPreview
@@ -879,7 +882,7 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
       // ── 2. Ground-Level FX (Impact Rings + 3D Pitch-Bounce Timing Ring) ──
       fx.renderGroundEffects(ctx, basis);
       if (showRing) {
-        renderPitchTimingRing(ctx, basis, ringX, ringY, ringProgress, isTargetPreview);
+        renderPitchTimingRing(ctx, basis, ringX, ringY, ringProgress, isTargetPreview, ringLabel);
       }
 
       // ── 3. Intact Stumps (Bowler always; Striker if not exploded!) ───────
@@ -1162,15 +1165,18 @@ export function MatchCanvas(props: MatchCanvasProps): ReactElement {
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const world = unprojectToGroundPlane(sx, sy, basis, 0);
-    if (!world) return;
+    if (!world) {
+      propsRef.current.onCanvasTap?.(0, 0);
+      return;
+    }
 
     propsRef.current.onCanvasTap?.(world.x, world.y);
 
     if (
       propsRef.current.onPitchSelect &&
-      Math.abs(world.x) <= 2.2 &&
-      world.y >= -0.8 &&
-      world.y <= 14.5
+      Math.abs(world.x) <= 2.6 &&
+      world.y >= -1.2 &&
+      world.y <= 15.0
     ) {
       propsRef.current.onPitchSelect(
         clamp(world.x, -1.35, 1.35),

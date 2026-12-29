@@ -31,6 +31,7 @@ interface BowlingProDeckProps {
   submitting?: boolean;
   onOpenFieldEditor: () => void;
   onPreviewChange?: (preview: Partial<BowlInput>) => void;
+  externalPitchUpdate?: { pitchX: number; pitchY: number; nonce: number } | null;
   onSubmitBowl: (input: BowlInput) => void;
 }
 
@@ -50,6 +51,7 @@ export function BowlingProDeck({
   submitting = false,
   onOpenFieldEditor,
   onPreviewChange,
+  externalPitchUpdate = null,
   onSubmitBowl,
 }: BowlingProDeckProps) {
   const isPace = isPaceBowler(bowler.bowlerStyle);
@@ -79,6 +81,12 @@ export function BowlingProDeck({
       setDeliveryType(deliveries[0]!);
     }
   }, [deliveries, deliveryType]);
+
+  useEffect(() => {
+    if (!externalPitchUpdate || step !== 'AIM') return;
+    setPitchX(clamp(externalPitchUpdate.pitchX, -1.35, 1.35));
+    setPitchY(clamp(externalPitchUpdate.pitchY, 0, 11.5));
+  }, [externalPitchUpdate, step]);
 
   useEffect(() => {
     onPreviewChange?.({ deliveryType, pitchX, pitchY, seamOrRevDial });
@@ -175,6 +183,25 @@ export function BowlingProDeck({
     }
   };
 
+  const handleQuickBowl = () => {
+    if (disabled || submitting) return;
+    soundEngine.playUiTick();
+    void hapticImpact('MEDIUM');
+    const payload: BowlInput = {
+      deliveryType,
+      pitchX,
+      pitchY,
+      seamOrRevDial,
+      paceEffort: 0.84,
+      releaseTiming: 0.03,
+      aftertouchX: 0,
+      fieldPreset: activeFieldPreset,
+      customField: activeFieldPreset.startsWith('CUSTOM_') ? activeFieldCoords : undefined,
+    };
+    setStep('AIM');
+    onSubmitBowl(payload);
+  };
+
   const stadiumClay =
     STADIUM_PREVIEW_PALETTES[stadiumId as keyof typeof STADIUM_PREVIEW_PALETTES]?.clay ?? '#c59b70';
 
@@ -195,15 +222,31 @@ export function BowlingProDeck({
 
   const greenBandHalfPct = bowlerStamina < STAMINA_CONSTANTS.lowThreshold ? 11 : 16;
 
+  const activeStepIdx = step === 'AIM' ? 1 : step === 'PACE_ARC' ? 2 : 3;
+
   return (
     <section
       data-testid="bowling-pro-deck"
       aria-label="Bowling Control Deck"
       className="shrink-0 w-full bg-broadcast-900 border-t border-white/10 px-3 pt-2 pb-safe flex flex-col gap-2 animate-deck-enter select-none"
     >
-      {/* Top friendly instruction line + compact Field & Tune actions */}
+      {/* Top friendly instruction line + 1-2-3 step pills + compact Field & Tune actions */}
       <div className="flex items-center justify-between gap-2 h-6">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-0.5 shrink-0" aria-label={`Step ${activeStepIdx} of 3`}>
+            {[1, 2, 3].map((n) => (
+              <span
+                key={n}
+                className={`h-1.5 rounded-full transition-all ${
+                  n === activeStepIdx
+                    ? 'w-3.5 bg-willow-gold'
+                    : n < activeStepIdx
+                      ? 'w-1.5 bg-umpire-green'
+                      : 'w-1.5 bg-broadcast-700'
+                }`}
+              />
+            ))}
+          </div>
           <span className="font-sans text-[12px] font-bold text-chalk truncate">
             {step === 'AIM'
               ? `${lengthLabel} · Pick ball`
@@ -478,25 +521,39 @@ export function BowlingProDeck({
             </div>
           )}
 
-          {/* Crisp Action Button */}
-          <button
-            type="button"
-            id="bowl-action-btn"
-            data-testid="bowl-action-btn"
-            disabled={disabled || submitting}
-            onClick={handlePrimaryAction}
-            className={`btn-detent h-[50px] rounded-panel font-display font-extrabold text-[20px] tracking-[0.06em] uppercase w-full shadow-panel ${
-              step === 'AIM' ? 'btn-success' : step === 'PACE_ARC' ? 'btn-gold' : 'btn-danger'
-            }`}
-          >
-            {submitting
-              ? 'BOWLING…'
-              : step === 'AIM'
-                ? 'BOWL'
-                : step === 'PACE_ARC'
-                  ? `LOCK ${isPace ? 'PACE' : 'SPIN'}`
-                  : 'RELEASE!'}
-          </button>
+          {/* Crisp Action Button(s) */}
+          <div className={step === 'AIM' ? 'grid grid-cols-[1fr_72px] gap-1.5' : 'w-full'}>
+            <button
+              type="button"
+              id="bowl-action-btn"
+              data-testid="bowl-action-btn"
+              disabled={disabled || submitting}
+              onClick={handlePrimaryAction}
+              className={`btn-detent h-[50px] rounded-panel font-display font-extrabold text-[20px] tracking-[0.06em] uppercase w-full shadow-panel ${
+                step === 'AIM' ? 'btn-success' : step === 'PACE_ARC' ? 'btn-gold' : 'btn-danger'
+              }`}
+            >
+              {submitting
+                ? 'BOWLING…'
+                : step === 'AIM'
+                  ? 'BOWL'
+                  : step === 'PACE_ARC'
+                    ? `LOCK ${isPace ? 'PACE' : 'SPIN'}`
+                    : 'RELEASE!'}
+            </button>
+            {step === 'AIM' && (
+              <button
+                type="button"
+                data-testid="bowl-quick-btn"
+                disabled={disabled || submitting}
+                onClick={handleQuickBowl}
+                className="btn-detent h-[50px] rounded-panel bg-broadcast-800 border border-willow-gold/55 font-sans text-[11px] font-bold uppercase text-willow-gold hover:bg-broadcast-700"
+                title="Bowl immediately with sweet-spot pace and green release"
+              >
+                Quick
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </section>

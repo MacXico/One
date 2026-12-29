@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Droplets,
@@ -20,7 +20,6 @@ import {
   getBattingTeam,
   getBowlingTeam,
   getCurrentBowler,
-  getCurrentInnings,
   getCurrentStriker,
   getStadiumById,
   isPowerplayOver,
@@ -61,6 +60,7 @@ export function LiveMatchScreen() {
   const jumbotronText = useMatchStore((s) => s.jumbotronText);
   const speedGunChip = useMatchStore((s) => s.speedGunChip);
   const pendingBowlPreview = useMatchStore((s) => s.pendingBowlPreview);
+  const incomingPitchHint = useMatchStore((s) => s.incomingPitchHint);
   const timingRingProgress = useMatchStore((s) => s.timingRingProgress);
   const submittingTurn = useMatchStore((s) => s.submittingTurn);
   const rewardsClaimedMatchId = useMatchStore((s) => s.rewardsClaimedMatchId);
@@ -89,6 +89,13 @@ export function LiveMatchScreen() {
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [disconnectLeftSec, setDisconnectLeftSec] = useState<number>(30);
+  const [canvasSwingTrigger, setCanvasSwingTrigger] = useState<number>(0);
+  const [canvasPitchUpdate, setCanvasPitchUpdate] = useState<{
+    pitchX: number;
+    pitchY: number;
+    nonce: number;
+  } | null>(null);
+  const timingProgressRef = useRef<number | null>(null);
 
   // Disconnect grace countdown
   useEffect(() => {
@@ -250,16 +257,55 @@ export function LiveMatchScreen() {
         <MatchCanvas
           matchState={matchState}
           latestBall={latestBall}
-          pendingBowlPreview={isUserBowling ? pendingBowlPreview : null}
+          pendingBowlPreview={
+            isUserBowling
+              ? pendingBowlPreview
+              : isUserBatting && incomingPitchHint
+                ? { pitchX: incomingPitchHint.pitchX, pitchY: incomingPitchHint.pitchY }
+                : null
+          }
+          pitchTargetLabel={
+            isUserBatting && incomingPitchHint
+              ? `${incomingPitchHint.deliveryLabel}`
+              : isUserBowling && pendingBowlPreview?.pitchY !== undefined
+                ? pendingBowlPreview.pitchY <= 1.8
+                  ? 'Yorker'
+                  : pendingBowlPreview.pitchY <= 4.2
+                    ? 'Full'
+                    : pendingBowlPreview.pitchY <= 7.2
+                      ? 'Good'
+                      : 'Short'
+                : null
+          }
           activeRole={activeRole}
           drsStage={drsStage}
           drsData={drsData}
-          showPitchTimingRing={isUserBatting && matchState.phase === 'AWAIT_BAT'}
+          showPitchTimingRing={
+            (isUserBatting && matchState.phase === 'AWAIT_BAT') ||
+            (isUserBowling && matchState.phase === 'AWAIT_BOWL')
+          }
           minimalHud={profile.settings.minimalHud}
           timingRingProgress={timingRingProgress}
+          timingRingProgressRef={timingProgressRef}
           ballPhase={ballAnimPhase}
           jumbotronText={jumbotronText}
           onBallAnimationComplete={onBallAnimationComplete}
+          onCanvasTap={() => {
+            if (
+              isUserBatting &&
+              matchState.phase === 'AWAIT_BAT' &&
+              ballAnimPhase === 'IDLE' &&
+              !submittingTurn &&
+              !passDeviceCurtain?.visible
+            ) {
+              setCanvasSwingTrigger((n) => n + 1);
+            }
+          }}
+          onPitchSelect={(pitchX, pitchY) => {
+            if (isUserBowling && matchState.phase === 'AWAIT_BOWL' && !submittingTurn && !passDeviceCurtain?.visible) {
+              setCanvasPitchUpdate({ pitchX, pitchY, nonce: Date.now() + Math.random() });
+            }
+          }}
           className="w-full h-full block"
         />
 
@@ -524,6 +570,7 @@ export function LiveMatchScreen() {
           submitting={submittingTurn}
           onOpenFieldEditor={() => setFieldEditorOpen(true)}
           onPreviewChange={setPendingBowlPreview}
+          externalPitchUpdate={canvasPitchUpdate}
           onSubmitBowl={(bowl: BowlInput) => void submitBowl(bowl)}
         />
       )}
@@ -541,6 +588,9 @@ export function LiveMatchScreen() {
           lastFootworkFeedback={latestBall?.footworkMatch ?? null}
           lastTimingGrade={latestBall?.timingGrade ?? null}
           isFreeHit={currentInnings.freeHitNextBall}
+          incomingHint={incomingPitchHint}
+          timingProgressRef={timingProgressRef}
+          externalSwingTrigger={canvasSwingTrigger}
           onSubmitBat={(bat: BatInput) => void submitBat(bat)}
         />
       )}

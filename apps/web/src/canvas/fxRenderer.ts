@@ -708,7 +708,8 @@ export function renderPitchTimingRing(
   pitchX: number,
   pitchY: number,
   progress: number | null,
-  isTargetPreview = false
+  isTargetPreview = false,
+  label?: string | null
 ): void {
   const color =
     pitchY <= 4.2 ? '#e03e36' : pitchY >= 7.2 ? '#38bdf8' : '#f5b942';
@@ -766,6 +767,28 @@ export function renderPitchTimingRing(
     ctx.moveTo(innerEll.x, innerEll.y + ry * 0.55);
     ctx.lineTo(innerEll.x, innerEll.y + ry * 1.25);
     ctx.stroke();
+  }
+
+  // Optional length pill badge directly below target spot
+  if (label) {
+    const text = label.toUpperCase();
+    ctx.font = '700 9px "JetBrains Mono", ui-monospace, monospace';
+    const textW = ctx.measureText(text).width;
+    const pillW = textW + 10;
+    const pillH = 14;
+    const px = innerEll.x - pillW / 2;
+    const py = innerEll.y + Math.max(10, innerEll.ry + 6);
+    ctx.fillStyle = 'rgba(10, 21, 28, 0.88)';
+    ctx.strokeStyle = rgba(color, 0.9);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, innerEll.x, py + pillH / 2 + 0.5);
   }
   ctx.restore();
 }
