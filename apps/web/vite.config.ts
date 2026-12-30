@@ -22,7 +22,7 @@ export default defineConfig({
         theme_color: '#0a151c',
         background_color: '#0a151c',
         display: 'standalone',
-        orientation: 'portrait',
+        orientation: 'any',
         start_url: process.env.VITE_BASE_PATH || '/',
         icons: [
           {

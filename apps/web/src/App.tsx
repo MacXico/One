@@ -116,12 +116,13 @@ export function App() {
 
   if (!showClassic) {
     return (
-      <div className="stage-backdrop min-h-[100dvh] w-full flex items-center justify-center">
-        <div className="app-stage" data-testid="app-stage">
-          <StageErrorBoundary onRecover={() => window.location.reload()}>
-            <StickCricketGame onOpenClassic={() => setShowClassic(true)} />
-          </StageErrorBoundary>
-        </div>
+      <div
+        data-testid="app-stage"
+        className="fixed inset-0 w-screen h-[100dvh] overflow-hidden bg-[#1458a1]"
+      >
+        <StageErrorBoundary onRecover={() => window.location.reload()}>
+          <StickCricketGame onOpenClassic={() => setShowClassic(true)} />
+        </StageErrorBoundary>
       </div>
     );
   }

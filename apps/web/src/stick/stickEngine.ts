@@ -207,15 +207,15 @@ export const PITCH_LENGTH_Y = 20.12;
 export const GRAVITY = 9.81;
 
 const BASE_FIELDERS: ReadonlyArray<{ x: number; y: number }> = [
-  { x: -6.8, y: 12 },   // mid-wicket
-  { x: -11.5, y: 26 },  // deep mid-wicket
-  { x: -6.2, y: 38 },   // long on
-  { x: 6.4, y: 39 },    // long off
-  { x: 11.2, y: 24 },   // deep cover
-  { x: 6.8, y: 11 },    // cover / point
-  { x: 14, y: 4 },      // backward point
-  { x: -14, y: 3 },     // square leg
-  { x: -3.2, y: 31 },   // straight mid-on guard
+  { x: -8.5, y: 14 },   // mid-wicket
+  { x: -19.5, y: 27 },  // deep mid-wicket / cow corner
+  { x: -9.5, y: 40 },   // long on
+  { x: 9.8, y: 41 },    // long off
+  { x: 20.5, y: 25 },   // deep extra cover
+  { x: 9.2, y: 13 },    // cover
+  { x: 24.5, y: 11 },   // deep point
+  { x: -24.0, y: 10 },  // deep square leg
+  { x: -4.2, y: 31 },   // mid-on guard
 ];
 
 const FORMAT_META: Record<
@@ -1058,7 +1058,7 @@ export function triggerBatterSwing(state: StickGameState, side: SwingSide): bool
   let isSix = false;
   let isCaught = false;
 
-  const sideBaseDeg = side === 'LEFT' ? -36 : side === 'RIGHT' ? 36 : 0;
+  const sideBaseDeg = side === 'LEFT' ? -42 : side === 'RIGHT' ? 42 : 0;
   const timingJitter = clamp(timingErrMs / 160, -1, 1) * 18;
   const launchAngleDeg = sideBaseDeg + (side === 'LEFT' ? -timingJitter * 0.4 : timingJitter * 0.4);
 
@@ -1295,6 +1295,10 @@ export function stepStickGame(state: StickGameState, rawDt: number): void {
       z: t < 0.72 ? 1.1 : lerp(1.1, 2.08, (t - 0.72) / 0.28),
     };
     state.ballShadowPos = { x: state.ballPos.x, y: by, z: 0 };
+
+    if (Math.random() < (t > 0.72 ? 0.35 : 0.16)) {
+      spawnParticles(state, state.bowlerX, by, 0.03, 1, '#c59b70', 1.1, 1.1);
+    }
 
     if (t >= 1) {
       state.phase = 'IN_FLIGHT';

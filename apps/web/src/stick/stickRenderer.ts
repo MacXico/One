@@ -57,23 +57,30 @@ function toView(p: Vec3, role: 'BAT' | 'BOWL'): Vec3 {
 }
 
 function buildCam(state: StickGameState, w: number, h: number): Cam {
-  let pos: Vec3 = { x: 0.28, y: -5.4, z: 2.75 };
-  let target: Vec3 = { x: 0, y: 12.5, z: 1.05 };
-  let fovDeg = 46;
+  const isLandscape = w > h;
+  let pos: Vec3 = isLandscape
+    ? { x: 0.25, y: -8.3, z: 3.6 }
+    : { x: 0.28, y: -5.4, z: 2.75 };
+  let target: Vec3 = isLandscape
+    ? { x: 0, y: 11.4, z: 0.9 }
+    : { x: 0, y: 12.5, z: 1.05 };
+  let fovDeg = isLandscape ? 48 : 46;
 
   if (state.role === 'BOWL') {
-    pos = { x: 0.08, y: -6.8, z: 3.45 };
-    target = { x: 0, y: 11.8, z: 0.9 };
-    fovDeg = 46;
+    pos = isLandscape
+      ? { x: 0.08, y: -8.3, z: 3.8 }
+      : { x: 0.08, y: -6.8, z: 3.45 };
+    target = { x: 0, y: 11.6, z: 0.9 };
+    fovDeg = isLandscape ? 48 : 46;
   }
 
   if (state.phase === 'BALL_HIT') {
     const bp = toView(state.ballPos, state.role);
     const p = Math.min(1, state.phaseTime * 2.1);
-    const bx = clamp(bp.x * 0.65, -24, 24);
+    const bx = clamp(bp.x * 0.65, -26, 26);
     const by = clamp(bp.y * 0.72, 10, 44);
     pos = {
-      x: pos.x + bx * 0.14 * p,
+      x: pos.x + bx * (isLandscape ? 0.12 : 0.14) * p,
       y: pos.y - p * 1.4,
       z: pos.z + p * 3.8 + Math.min(5, bp.z * 0.25),
     };
@@ -82,21 +89,25 @@ function buildCam(state: StickGameState, w: number, h: number): Cam {
       y: 12.5 + (by - 12.5) * p,
       z: 1.0 + Math.max(0, bp.z * 0.30 * p),
     };
-    fovDeg = 46 + p * 8;
+    fovDeg = (isLandscape ? 48 : 46) + p * 8;
   } else if (state.phase === 'RESULT_HOLD' && state.stumpsBroken) {
     if (state.stumpsBrokenAtFarEnd) {
       pos = { x: 0.95, y: 11.2, z: 1.85 };
       target = { x: 0, y: PITCH_LENGTH_Y, z: 0.6 };
-      fovDeg = 36;
+      fovDeg = isLandscape ? 38 : 36;
     } else {
-      pos = { x: 0.65, y: -3.9, z: 1.95 };
+      pos = { x: 0.65, y: -4.2, z: 2.05 };
       target = { x: 0, y: 0.8, z: 0.72 };
-      fovDeg = 42;
+      fovDeg = isLandscape ? 44 : 42;
     }
   } else if (state.phase === 'MENU') {
-    pos = { x: Math.sin(state.timeSec * 0.35) * 0.75, y: -5.9, z: 3.15 };
-    target = { x: 0, y: 13.5, z: 1.15 };
-    fovDeg = 48;
+    pos = {
+      x: Math.sin(state.timeSec * 0.32) * (isLandscape ? 1.4 : 0.75),
+      y: isLandscape ? -8.6 : -5.9,
+      z: isLandscape ? 3.85 : 3.15,
+    };
+    target = { x: 0, y: 12.2, z: 1.05 };
+    fovDeg = isLandscape ? 50 : 48;
   }
 
   if (state.shakeTime > 0 && state.shakeAmp > 0) {
@@ -112,7 +123,8 @@ function buildCam(state: StickGameState, w: number, h: number): Cam {
   });
   const right = norm(cross(fwd, { x: 0, y: 0, z: 1 }));
   const up = cross(right, fwd);
-  const focal = (Math.min(w, h) * 0.85) / Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
+  const focalBase = isLandscape ? h * 0.96 : Math.min(w, h) * 0.85;
+  const focal = focalBase / Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
 
   return {
     pos,
@@ -121,7 +133,7 @@ function buildCam(state: StickGameState, w: number, h: number): Cam {
     up,
     focal,
     cx: w * 0.5,
-    cy: h * 0.45,
+    cy: isLandscape ? h * 0.42 : h * 0.45,
   };
 }
 
@@ -272,28 +284,32 @@ function drawSkyAndStadium(
   h: number,
   horizonY: number,
   timeSec: number,
-  excitement: number
+  excitement: number,
+  state: StickGameState
 ): void {
+  const isLandscape = w > h;
+
   // Crisp sunlit golden-hour cricket sky
   const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 14);
-  sky.addColorStop(0, '#1458a1');
-  sky.addColorStop(0.52, '#4c9ede');
-  sky.addColorStop(0.88, '#b6dff7');
-  sky.addColorStop(1, '#eaf4fb');
+  sky.addColorStop(0, '#12539c');
+  sky.addColorStop(0.50, '#4a9dde');
+  sky.addColorStop(0.86, '#b7e0f7');
+  sky.addColorStop(1, '#eef5fb');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, horizonY + 16);
 
-  // Warm sun & gentle bloom
-  const sunX = w * 0.80;
+  // Warm afternoon sun & subtle halo
+  const sunX = w * (isLandscape ? 0.84 : 0.80);
   const sunY = horizonY * 0.30;
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 96);
+  const sunR = isLandscape ? 115 : 96;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, sunR);
   sunGlow.addColorStop(0, 'rgba(255, 250, 215, 0.96)');
-  sunGlow.addColorStop(0.22, 'rgba(255, 232, 165, 0.45)');
+  sunGlow.addColorStop(0.24, 'rgba(255, 232, 165, 0.44)');
   sunGlow.addColorStop(1, 'rgba(255, 232, 165, 0)');
   ctx.fillStyle = sunGlow;
-  ctx.fillRect(sunX - 98, sunY - 98, 196, 196);
+  ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
 
-  // Layered fluffy drifting clouds
+  // Layered fluffy clouds drifting across wide sky
   const drawCloud = (cx: number, cy: number, s: number, alpha: number) => {
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.beginPath();
@@ -303,104 +319,128 @@ function drawSkyAndStadium(
     ctx.arc(cx + 16 * s, cy + 4 * s, 13 * s, 0, Math.PI * 2);
     ctx.fill();
   };
-  drawCloud(((w * 0.12 + timeSec * 4.2) % (w + 150)) - 75, horizonY * 0.34, 1.08, 0.72);
-  drawCloud(((w * 0.58 + timeSec * 2.8) % (w + 150)) - 75, horizonY * 0.21, 0.82, 0.56);
-  drawCloud(((w * 0.85 + timeSec * 3.6) % (w + 150)) - 75, horizonY * 0.48, 0.65, 0.44);
-
-  // Distant soft city skyline silhouettes
-  ctx.fillStyle = 'rgba(30, 62, 92, 0.22)';
-  const bldgs = [0.02, 0.09, 0.18, 0.74, 0.82, 0.90];
-  for (let i = 0; i < bldgs.length; i++) {
-    const bx = bldgs[i]! * w;
-    const bh = 28 + (i % 3) * 14;
-    ctx.fillRect(bx, horizonY - 26 - bh, 22, bh + 18);
+  const cloudCount = isLandscape ? 5 : 3;
+  for (let i = 0; i < cloudCount; i++) {
+    const startFrac = (i + 0.15) / cloudCount;
+    const spd = 2.6 + (i % 3) * 1.1;
+    const cy = horizonY * (0.20 + (i % 3) * 0.15);
+    drawCloud(((w * startFrac + timeSec * spd) % (w + 180)) - 90, cy, 0.72 + (i % 2) * 0.32, 0.50 + (i % 2) * 0.18);
   }
 
-  // Steel truss floodlight towers
-  const drawTower = (tx: number) => {
+  // Panoramic distant city skyline silhouettes
+  ctx.fillStyle = 'rgba(26, 56, 86, 0.20)';
+  const bldgs = isLandscape
+    ? [0.02, 0.06, 0.11, 0.16, 0.22, 0.31, 0.69, 0.76, 0.82, 0.88, 0.94]
+    : [0.02, 0.09, 0.18, 0.74, 0.82, 0.90];
+  for (let i = 0; i < bldgs.length; i++) {
+    const bx = bldgs[i]! * w;
+    const bw = isLandscape ? 28 : 22;
+    const bh = (isLandscape ? 22 : 28) + (i % 3) * 13;
+    ctx.fillRect(bx, horizonY - 26 - bh, bw, bh + 18);
+  }
+
+  // Steel truss floodlight towers (4 panoramic towers in landscape, 2 in portrait)
+  const towerH = isLandscape ? Math.min(72, horizonY * 0.52) : 76;
+  const drawTower = (tx: number, scale = 1) => {
     const baseY = horizonY - 4;
-    const topY = horizonY - 76;
+    const topY = horizonY - towerH * scale;
     ctx.strokeStyle = '#2c4457';
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 3.0 * scale;
     ctx.beginPath();
-    ctx.moveTo(tx - 7, baseY);
-    ctx.lineTo(tx - 1, topY);
-    ctx.moveTo(tx + 7, baseY);
-    ctx.lineTo(tx + 1, topY);
+    ctx.moveTo(tx - 6.5 * scale, baseY);
+    ctx.lineTo(tx - 1 * scale, topY);
+    ctx.moveTo(tx + 6.5 * scale, baseY);
+    ctx.lineTo(tx + 1 * scale, topY);
     ctx.stroke();
 
-    // Truss crossbars
-    ctx.lineWidth = 1.4;
-    for (let y = topY + 12; y < baseY - 6; y += 14) {
+    ctx.lineWidth = 1.2;
+    for (let y = topY + 12 * scale; y < baseY - 6; y += 13 * scale) {
       const f = (y - topY) / (baseY - topY);
-      const half = 1 + f * 6;
+      const half = (1 + f * 5.5) * scale;
       ctx.beginPath();
       ctx.moveTo(tx - half, y);
       ctx.lineTo(tx + half, y);
       ctx.stroke();
     }
 
+    const headW = 32 * scale;
+    const headH = 14 * scale;
     ctx.fillStyle = '#182834';
     ctx.beginPath();
-    ctx.roundRect(tx - 17, topY - 13, 34, 15, 2);
+    ctx.roundRect(tx - headW * 0.5, topY - headH * 0.85, headW, headH, 2);
     ctx.fill();
     ctx.fillStyle = 'rgba(255, 248, 224, 0.94)';
     for (let r = 0; r < 2; r++) {
       for (let c = 0; c < 4; c++) {
-        ctx.fillRect(tx - 13 + c * 7.5, topY - 10 + r * 5.5, 4.5, 3.2);
+        ctx.fillRect(
+          tx - headW * 0.38 + c * (headW * 0.21),
+          topY - headH * 0.65 + r * (headH * 0.38),
+          4 * scale,
+          3 * scale
+        );
       }
     }
   };
-  drawTower(w * 0.12);
-  drawTower(w * 0.88);
+  if (isLandscape) {
+    drawTower(w * 0.08, 0.96);
+    drawTower(w * 0.27, 0.82);
+    drawTower(w * 0.73, 0.82);
+    drawTower(w * 0.92, 0.96);
+  } else {
+    drawTower(w * 0.12, 1);
+    drawTower(w * 0.88, 1);
+  }
 
-  // Double-tier curved stadium stand
-  const standTop = horizonY - 46;
+  // Double-tier panoramic curved stadium stand
+  const standTop = horizonY - (isLandscape ? Math.min(44, horizonY * 0.34) : 46);
   ctx.fillStyle = '#122a40';
   ctx.beginPath();
   ctx.moveTo(0, horizonY + 8);
   ctx.lineTo(0, standTop + 14);
-  ctx.quadraticCurveTo(w * 0.5, standTop - 16, w, standTop + 14);
+  ctx.quadraticCurveTo(w * 0.5, standTop - (isLandscape ? 20 : 16), w, standTop + 14);
   ctx.lineTo(w, horizonY + 8);
   ctx.closePath();
   ctx.fill();
 
-  // Upper tier concrete band
-  ctx.strokeStyle = 'rgba(220, 232, 240, 0.25)';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(0, horizonY - 22);
-  ctx.quadraticCurveTo(w * 0.5, horizonY - 34, w, horizonY - 22);
-  ctx.stroke();
-
-  // Crisp roof canopy edge + steel struts
-  ctx.strokeStyle = '#eaf0f4';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(0, standTop + 14);
-  ctx.quadraticCurveTo(w * 0.5, standTop - 16, w, standTop + 14);
-  ctx.stroke();
-
-  // Vertical concrete stair aisles
-  ctx.strokeStyle = 'rgba(244, 247, 245, 0.10)';
-  ctx.lineWidth = 3;
-  for (let x = 24; x < w; x += 44) {
+  // Radial steel canopy trusses
+  ctx.strokeStyle = 'rgba(220, 234, 244, 0.14)';
+  ctx.lineWidth = 1.6;
+  const ribStep = isLandscape ? 56 : 44;
+  for (let x = ribStep * 0.5; x < w; x += ribStep) {
+    const f = Math.abs(x / w - 0.5) * 2;
+    const roofY = standTop - (isLandscape ? 20 : 16) * (1 - f * f) + 14 * f * f;
     ctx.beginPath();
-    ctx.moveTo(x, horizonY - 34);
+    ctx.moveTo(x, roofY);
     ctx.lineTo(x, horizonY - 2);
     ctx.stroke();
   }
 
-  // Cheering spectator dots + waving flags on boundaries!
+  // Upper tier concrete band
+  ctx.strokeStyle = 'rgba(220, 232, 240, 0.28)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(0, horizonY - 20);
+  ctx.quadraticCurveTo(w * 0.5, horizonY - 32, w, horizonY - 20);
+  ctx.stroke();
+
+  // Crisp roof canopy edge
+  ctx.strokeStyle = '#eaf0f4';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(0, standTop + 14);
+  ctx.quadraticCurveTo(w * 0.5, standTop - (isLandscape ? 20 : 16), w, standTop + 14);
+  ctx.stroke();
+
+  // Cheering spectator dots + waving team flags on boundaries
   const crowdCols = ['#f4f7f5', '#f5b942', '#38bdf8', '#e03e36', '#22b561', '#1d4ed8'];
   for (let row = 0; row < 5; row++) {
-    const ry = horizonY - 7 - row * 6.0;
-    for (let col = 6; col < w - 4; col += 7.5) {
-      if (Math.sin(col * 0.91 + row * 3.1) < -0.82) continue; // occasional empty seat
+    const ry = horizonY - 6 - row * 5.6;
+    for (let col = 6; col < w - 4; col += 8) {
+      if (Math.sin(col * 0.91 + row * 3.1) < -0.82) continue;
       const idx = Math.floor(Math.abs(col * 13 + row * 7)) % crowdCols.length;
       const bounce =
         excitement > 0.35 && Math.sin(timeSec * 8 + col * 0.22 + row) > 0.3
-          ? -2.5 * excitement
+          ? -2.6 * excitement
           : Math.sin(timeSec * 2.4 + col * 0.17 + row) > 0.78
             ? -1.2
             : 0;
@@ -410,20 +450,39 @@ function drawSkyAndStadium(
       ctx.fill();
     }
   }
+  if (excitement > 0.3) {
+    for (let fx = 36; fx < w - 24; fx += isLandscape ? 86 : 68) {
+      const wave = Math.sin(timeSec * 9 + fx * 0.1) * 5;
+      ctx.strokeStyle = '#f4f7f5';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(fx, horizonY - 22);
+      ctx.lineTo(fx + wave * 0.4, horizonY - 36);
+      ctx.stroke();
+      ctx.fillStyle = fx % 2 === 0 ? '#f5b942' : '#e03e36';
+      ctx.beginPath();
+      ctx.moveTo(fx + wave * 0.4, horizonY - 36);
+      ctx.lineTo(fx + wave * 0.4 + 9, horizonY - 33);
+      ctx.lineTo(fx + wave * 0.4, horizonY - 29);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 
   // LED perimeter ribbon
   const ledGrad = ctx.createLinearGradient(0, horizonY - 4, w, horizonY - 4);
   ledGrad.addColorStop(0, '#0c2740');
-  ledGrad.addColorStop(0.22, '#e0a943');
-  ledGrad.addColorStop(0.45, '#153e75');
-  ledGrad.addColorStop(0.70, '#22b561');
+  ledGrad.addColorStop(0.18, '#e0a943');
+  ledGrad.addColorStop(0.36, '#153e75');
+  ledGrad.addColorStop(0.55, '#22b561');
+  ledGrad.addColorStop(0.76, '#38bdf8');
   ledGrad.addColorStop(1, '#0c2740');
   ctx.fillStyle = ledGrad;
   ctx.fillRect(0, horizonY - 4, w, 9);
 
-  // Slatted dark sight screen right behind the far stumps for instant ball contrast
-  const ssW = Math.min(118, w * 0.31);
-  const ssH = 40;
+  // Slatted dark sight screen right behind the far stumps (with flanking wings on landscape!)
+  const ssW = isLandscape ? Math.min(148, w * 0.22) : Math.min(118, w * 0.31);
+  const ssH = isLandscape ? Math.min(34, h * 0.088) : 40;
   const ssX = w * 0.5 - ssW * 0.5;
   const ssY = horizonY - ssH + 6;
   ctx.fillStyle = '#091219';
@@ -442,16 +501,62 @@ function drawSkyAndStadium(
   ctx.lineWidth = 1.6;
   ctx.strokeRect(ssX, ssY, ssW, ssH);
 
-  // Lush mowed emerald base turf
+  // Live broadcast Stadium Jumbotron scoreboard centered above sight screen (landscape & tall portrait!)
+  if (state.phase !== 'MENU') {
+    const jbW = isLandscape ? 116 : 92;
+    const jbH = isLandscape ? 28 : 24;
+    const jbX = w * 0.5 - jbW * 0.5;
+    const jbY = Math.max(8, ssY - jbH - 10);
+    // Steel support struts
+    ctx.strokeStyle = '#243a4c';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(jbX + 16, jbY + jbH);
+    ctx.lineTo(jbX + 12, ssY + 2);
+    ctx.moveTo(jbX + jbW - 16, jbY + jbH);
+    ctx.lineTo(jbX + jbW - 12, ssY + 2);
+    ctx.stroke();
+    // Outer bezel
+    ctx.fillStyle = '#0a151c';
+    ctx.strokeStyle = excitement > 0.65 ? '#f5b942' : '#38bdf8';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(jbX, jbY, jbW, jbH, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Live score text
+    const ovStr = `${Math.floor(state.stats.legalBalls / 6)}.${state.stats.legalBalls % 6}`;
+    ctx.fillStyle = '#f4f7f5';
+    ctx.font = `800 ${isLandscape ? 12 : 10.5}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${state.stats.runs}/${state.stats.wickets} · ${ovStr}`, w * 0.5, jbY + jbH * 0.5 + 0.5);
+  }
+
+  // Lush sunlit emerald base turf with subtle radial spotlight warmth
   const turfGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-  turfGrad.addColorStop(0, '#1c773f');
-  turfGrad.addColorStop(0.48, '#269450');
-  turfGrad.addColorStop(1, '#165f32');
+  turfGrad.addColorStop(0, '#1b753e');
+  turfGrad.addColorStop(0.45, '#279651');
+  turfGrad.addColorStop(1, '#155c30');
   ctx.fillStyle = turfGrad;
   ctx.fillRect(0, horizonY + 5, w, h - horizonY);
 }
 
-function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
+function drawOutfieldAndPitch(
+  ctx: CanvasRenderingContext2D,
+  cam: Cam,
+  timeSec = 0,
+  horizonY = 0,
+  w = 0,
+  h = 0
+): void {
+  ctx.save();
+  if (w > 0 && h > 0) {
+    ctx.beginPath();
+    ctx.rect(0, horizonY + 4, w, h - horizonY);
+    ctx.clip();
+  }
+
   // Alternating sunlit mowed grass stripes
   for (let y = -6; y <= 62; y += 4.5) {
     const shade = Math.floor((y + 10) / 4.5) % 2 === 0;
@@ -512,6 +617,37 @@ function drawOutfieldAndPitch(ctx: CanvasRenderingContext2D, cam: Cam): void {
   }
   ctx.stroke();
   ctx.restore();
+
+  // Release outfield clip so fluttering boundary flag poles rise cleanly above the LED board
+  ctx.restore();
+
+  // Subtle boundary rope wedge flags around the wide oval
+  const flagAngles = [-0.15, 0.22, 0.58, 0.95, 1.32, 1.82, 2.19, 2.56, 2.92, 3.29];
+  for (let i = 0; i < flagAngles.length; i++) {
+    const a = flagAngles[i]!;
+    const fx = Math.cos(a) * (FIELD_BOUNDARY_R + 0.5);
+    const fy = 10 + Math.sin(a) * (FIELD_BOUNDARY_R + 0.5);
+    if (fy < 4) continue;
+    const base = project({ x: fx, y: fy, z: 0 }, cam);
+    const top = project({ x: fx, y: fy, z: 1.45 }, cam);
+    if (!base.visible || !top.visible || base.y < horizonY + 1) continue;
+    const wave = Math.sin(timeSec * 4.8 + i * 1.3) * Math.max(1.5, 0.14 * base.scale);
+    ctx.strokeStyle = 'rgba(244, 247, 245, 0.85)';
+    ctx.lineWidth = clamp(base.scale * 0.06, 1.1, 2.0);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y);
+    ctx.lineTo(top.x, top.y);
+    ctx.stroke();
+    const flagW = clamp(base.scale * 0.55, 5, 11);
+    const flagH = clamp(base.scale * 0.34, 3.5, 7);
+    ctx.fillStyle = i % 2 === 0 ? '#f5b942' : '#e03e36';
+    ctx.beginPath();
+    ctx.moveTo(top.x, top.y);
+    ctx.lineTo(top.x + flagW + wave * 0.5, top.y + flagH * 0.45);
+    ctx.lineTo(top.x, top.y + flagH);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Classic warm clay 22-yard cricket pitch
   drawQuad(
@@ -1330,33 +1466,52 @@ function drawParticlesAndTimber(ctx: CanvasRenderingContext2D, cam: Cam, state: 
   ctx.globalAlpha = 1;
 }
 
+function drawImpactRing(ctx: CanvasRenderingContext2D, cam: Cam, state: StickGameState): void {
+  if (state.phase !== 'BALL_HIT' || state.phaseTime > 0.30 || !state.pendingOutcome) return;
+  const p = state.phaseTime / 0.30;
+  const hp = project(toView(state.hitStart, state.role), cam);
+  if (!hp.visible) return;
+  const isPerfect = state.pendingOutcome.grade === 'PERFECT';
+  const r = 10 + p * (isPerfect ? 58 : 36);
+  ctx.save();
+  ctx.strokeStyle = isPerfect ? `rgba(245, 185, 66, ${(1 - p) * 0.92})` : `rgba(244, 247, 245, ${(1 - p) * 0.78})`;
+  ctx.lineWidth = isPerfect ? 5 * (1 - p * 0.5) : 3.2 * (1 - p * 0.5);
+  ctx.beginPath();
+  ctx.arc(hp.x, hp.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawBanner(ctx: CanvasRenderingContext2D, w: number, h: number, state: StickGameState): void {
   const b = state.banner;
   if (!b || state.phase === 'GAME_OVER' || state.phase === 'MENU' || state.phase === 'INNINGS_BREAK') return;
 
+  const isLandscape = w > h;
+  const titlePx = clamp(Math.round(h * (isLandscape ? 0.13 : 0.068)), 34, 58);
+  const subPx = isLandscape ? 12 : 13;
   const pop = Math.min(1, b.age / 0.14);
   const fade = b.age > b.duration - 0.2 ? Math.max(0, (b.duration - b.age) / 0.2) : 1;
   const scale = 0.72 + pop * 0.28 + (pop < 1 ? 0.08 * Math.sin(pop * Math.PI) : 0);
 
   ctx.save();
-  ctx.translate(w * 0.5, h * 0.29);
+  ctx.translate(w * 0.5, h * (isLandscape ? 0.27 : 0.29));
   ctx.scale(scale, scale);
   ctx.globalAlpha = fade;
 
-  ctx.font = '900 54px "Barlow Condensed", "Arial Narrow", sans-serif';
+  ctx.font = `900 ${titlePx}px "Barlow Condensed", "Arial Narrow", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineWidth = 8;
+  ctx.lineWidth = Math.max(5, titlePx * 0.14);
   ctx.strokeStyle = 'rgba(10, 21, 28, 0.92)';
   ctx.strokeText(b.title, 0, 0);
   ctx.fillStyle = b.color;
   ctx.fillText(b.title, 0, 0);
 
-  ctx.font = '700 13px Inter, -apple-system, sans-serif';
+  ctx.font = `700 ${subPx}px Inter, -apple-system, sans-serif`;
   ctx.lineWidth = 4;
-  ctx.strokeText(b.subtitle, 0, 34);
+  ctx.strokeText(b.subtitle, 0, titlePx * 0.62);
   ctx.fillStyle = '#f4f7f5';
-  ctx.fillText(b.subtitle, 0, 34);
+  ctx.fillText(b.subtitle, 0, titlePx * 0.62);
   ctx.restore();
 }
 
@@ -1377,8 +1532,8 @@ export function renderStickScene(
         : 0.1;
 
   ctx.clearRect(0, 0, w, h);
-  drawSkyAndStadium(ctx, w, h, horizonY, state.timeSec, excitement);
-  drawOutfieldAndPitch(ctx, cam);
+  drawSkyAndStadium(ctx, w, h, horizonY, state.timeSec, excitement, state);
+  drawOutfieldAndPitch(ctx, cam, state.timeSec, horizonY, w, h);
   drawBowlTargetAndCue(ctx, cam, state);
 
   const farStumpsBroken = state.stumpsBroken && state.stumpsBrokenAtFarEnd;
@@ -1427,6 +1582,7 @@ export function renderStickScene(
     drawBallAndTrail(ctx, cam, state);
   }
 
+  drawImpactRing(ctx, cam, state);
   drawParticlesAndTimber(ctx, cam, state);
   drawBanner(ctx, w, h, state);
 }

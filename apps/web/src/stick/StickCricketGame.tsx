@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, RotateCcw, Volume2, VolumeX, Trophy, Menu, Flame } from 'lucide-react';
+import {
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  Trophy,
+  Menu,
+  Flame,
+  Maximize2,
+  Minimize2,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import {
   beginPlayerBowl,
   createInitialStickState,
@@ -79,6 +91,16 @@ function makeSnapshot(s: StickGameState): HudSnapshot {
   };
 }
 
+function getIsLandscape(): boolean {
+  if (typeof window === 'undefined') return true;
+  return window.innerWidth > window.innerHeight;
+}
+
+function canUseFullscreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return typeof document.documentElement?.requestFullscreen === 'function';
+}
+
 export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<StickGameState>(createInitialStickState('2OV', 'EASY', 'MATCH'));
@@ -87,10 +109,46 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
 
   const [muted, setMuted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isLandscape, setIsLandscape] = useState<boolean>(getIsLandscape);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [rotateDismissed, setRotateDismissed] = useState(false);
+  const [fullscreenSupported] = useState<boolean>(canUseFullscreen);
   const [hud, setHud] = useState<HudSnapshot>(() => makeSnapshot(stateRef.current));
 
   const syncHud = useCallback((s: StickGameState) => {
     setHud(makeSnapshot(s));
+  }, []);
+
+  useEffect(() => {
+    const updateOrientation = () => {
+      setIsLandscape(getIsLandscape());
+    };
+    const updateFs = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    updateOrientation();
+    updateFs();
+    window.addEventListener('resize', updateOrientation);
+    window.addEventListener('orientationchange', updateOrientation);
+    document.addEventListener('fullscreenchange', updateFs);
+    return () => {
+      window.removeEventListener('resize', updateOrientation);
+      window.removeEventListener('orientationchange', updateOrientation);
+      document.removeEventListener('fullscreenchange', updateFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (!canUseFullscreen()) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen may be disallowed in sandboxed iframes or restricted webviews
+    }
   }, []);
 
   const handleStart = useCallback(
@@ -367,58 +425,72 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
 
       {/* Minimal Top Scorebar */}
       {hud.phase !== 'MENU' && (
-        <header className="pointer-events-none absolute top-0 inset-x-0 z-20 p-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] flex items-start justify-between gap-2">
-          <div className="rounded-xl bg-[#0a151c]/82 backdrop-blur-sm border border-white/15 px-3 py-1.5 shadow-lg min-w-0">
-            <div className="flex items-baseline gap-2">
-              <span
-                data-testid="stick-score"
-                className="font-display font-black text-[28px] leading-none text-white tabular-nums"
-              >
-                {hud.stats.runs}/{hud.stats.wickets}
-              </span>
-              <span className="font-mono text-[11px] font-bold text-[#c8d3cf] tabular-nums">
-                {oversText}
-              </span>
-              <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[8px] font-extrabold uppercase ${
-                  hud.role === 'BOWL'
-                    ? 'bg-[#38bdf8]/25 text-[#38bdf8]'
-                    : 'bg-[#f5b942]/25 text-[#f5b942]'
+        <header className="pointer-events-none absolute top-0 inset-x-0 z-20 p-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] flex items-start justify-between gap-2">
+          <div className="flex flex-col items-start gap-1 min-w-0 max-w-[calc(50vw-70px)] sm:max-w-[calc(50vw-66px)]">
+            <div
+              className={`rounded-xl bg-[#0a151c]/82 backdrop-blur-sm border border-white/15 shadow-lg min-w-0 ${
+                isLandscape ? 'px-2.5 py-1 flex items-center gap-2' : 'px-3 py-1.5'
+              }`}
+            >
+              <div className="flex items-baseline gap-1.5 shrink-0">
+                <span
+                  data-testid="stick-score"
+                  className={`font-display font-black leading-none text-white tabular-nums ${
+                    isLandscape ? 'text-[22px]' : 'text-[28px]'
+                  }`}
+                >
+                  {hud.stats.runs}/{hud.stats.wickets}
+                </span>
+                <span className="font-mono text-[10.5px] font-bold text-[#c8d3cf] tabular-nums">
+                  {oversText}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[8px] font-extrabold uppercase ${
+                    hud.role === 'BOWL'
+                      ? 'bg-[#38bdf8]/25 text-[#38bdf8]'
+                      : 'bg-[#f5b942]/25 text-[#f5b942]'
+                  }`}
+                >
+                  {hud.role === 'BOWL' ? 'BOWL' : 'BAT'}
+                </span>
+              </div>
+
+              {isLandscape && <span className="h-3.5 w-px bg-white/15 shrink-0" />}
+
+              <div
+                className={`flex items-center gap-1.5 font-mono text-[9.5px] font-bold uppercase ${
+                  isLandscape ? 'whitespace-nowrap shrink-0' : 'mt-0.5 flex-wrap text-[10px]'
                 }`}
               >
-                {hud.role === 'BOWL' ? 'BOWLING' : 'BATTING'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 mt-0.5 font-mono text-[10px] font-bold uppercase flex-wrap">
-              {showTargetLine ? (
-                <span className="text-[#f5b942] tabular-nums">
-                  {hud.role === 'BOWL'
-                    ? `DEFEND ${hud.stats.target} · ${ballsLeft}B LEFT`
-                    : runsNeeded === 0
-                      ? 'WON!'
-                      : `NEED ${runsNeeded} OFF ${ballsLeft}`}
-                </span>
-              ) : (
-                <span className="text-[#f5b942]">1ST INNINGS</span>
-              )}
-              {hud.deliveryBadge && (
-                <span className="text-[#38bdf8]">{hud.deliveryBadge}</span>
-              )}
-              {hud.freeHitNextBall && (
-                <span className="rounded bg-[#f5b942] px-1 text-[8px] text-[#0a151c]">
-                  FREE HIT
-                </span>
-              )}
-              {hud.stats.boundaryStreak >= 2 && hud.role === 'BAT' && (
-                <span className="inline-flex items-center gap-0.5 text-[#f5b942]">
-                  <Flame className="h-3 w-3" />×{hud.stats.boundaryStreak}
-                </span>
-              )}
+                {showTargetLine ? (
+                  <span className="text-[#f5b942] tabular-nums">
+                    {hud.role === 'BOWL'
+                      ? `DEF ${hud.stats.target} · ${ballsLeft}B`
+                      : runsNeeded === 0
+                        ? 'WON!'
+                        : `NEED ${runsNeeded}/${ballsLeft}B`}
+                  </span>
+                ) : (
+                  <span className="text-[#f5b942]">1ST INN</span>
+                )}
+                {hud.deliveryBadge && (
+                  <span className="text-[#38bdf8]">{hud.deliveryBadge}</span>
+                )}
+                {hud.freeHitNextBall && (
+                  <span className="rounded bg-[#f5b942] px-1 text-[8px] text-[#0a151c]">
+                    FREE HIT
+                  </span>
+                )}
+                {hud.stats.boundaryStreak >= 2 && hud.role === 'BAT' && (
+                  <span className="inline-flex items-center gap-0.5 text-[#f5b942]">
+                    <Flame className="h-3 w-3" />×{hud.stats.boundaryStreak}
+                  </span>
+                )}
+              </div>
             </div>
 
             {hud.stats.ballChips.length > 0 && (
-              <div className="flex items-center gap-1 mt-1.5 flex-wrap">
+              <div className="flex items-center gap-1 rounded-lg bg-[#0a151c]/70 border border-white/10 px-1.5 py-0.5 backdrop-blur-sm">
                 {hud.stats.ballChips.slice(-8).map((chip, idx) => (
                   <span
                     key={idx}
@@ -442,6 +514,16 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
           </div>
 
           <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {fullscreenSupported && (
+              <button
+                type="button"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                onClick={() => void handleToggleFullscreen()}
+                className="h-9 w-9 rounded-full bg-[#0a151c]/75 border border-white/15 text-white flex items-center justify-center active:scale-95"
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            )}
             <button
               type="button"
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
@@ -465,244 +547,519 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
         </header>
       )}
 
-      {/* BATTING Bottom Raw-Timing Thumb Buttons */}
+      {/* BATTING Raw-Timing Thumb Controls (corner layout in landscape keeps center pitch 100% open!) */}
       {hud.role === 'BAT' &&
         (hud.phase === 'RUNUP' || hud.phase === 'IN_FLIGHT' || hud.phase === 'BALL_HIT' || hud.phase === 'RESULT_HOLD') && (
-          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] grid grid-cols-[1fr_84px_1fr] gap-2">
-            <button
-              type="button"
-              data-testid="stick-swing-left"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                handleSwing('LEFT');
-              }}
-              className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
-            >
-              ← LEG
-            </button>
-            <button
-              type="button"
-              data-testid="stick-swing-straight"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                handleSwing('STRAIGHT');
-              }}
-              className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942]/30 border border-[#f5b942]/65 text-[#fff4d4] font-display font-extrabold text-[17px] tracking-[0.05em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
-            >
-              ↑ LOFT
-            </button>
-            <button
-              type="button"
-              data-testid="stick-swing-right"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                handleSwing('RIGHT');
-              }}
-              className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
-            >
-              OFF →
-            </button>
-          </div>
+          isLandscape ? (
+            <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(0.8rem,env(safe-area-inset-bottom))] flex items-end justify-between">
+              <button
+                type="button"
+                data-testid="stick-swing-left"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleSwing('LEFT');
+                }}
+                className="pointer-events-auto w-[138px] h-[64px] rounded-2xl bg-[#0a151c]/46 border border-white/28 text-white font-display font-extrabold text-[22px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition shadow-lg"
+              >
+                ← LEG
+              </button>
+
+              <div className="pointer-events-auto flex items-end gap-2">
+                <button
+                  type="button"
+                  data-testid="stick-swing-straight"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    handleSwing('STRAIGHT');
+                  }}
+                  className="w-[82px] h-[54px] rounded-2xl bg-[#f5b942]/30 border border-[#f5b942]/70 text-[#fff4d4] font-display font-extrabold text-[17px] tracking-[0.05em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition shadow-lg"
+                >
+                  ↑ LOFT
+                </button>
+                <button
+                  type="button"
+                  data-testid="stick-swing-right"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    handleSwing('RIGHT');
+                  }}
+                  className="w-[138px] h-[64px] rounded-2xl bg-[#0a151c]/46 border border-white/28 text-white font-display font-extrabold text-[22px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition shadow-lg"
+                >
+                  OFF →
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] grid grid-cols-[1fr_84px_1fr] gap-2">
+              <button
+                type="button"
+                data-testid="stick-swing-left"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleSwing('LEFT');
+                }}
+                className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+              >
+                ← LEG
+              </button>
+              <button
+                type="button"
+                data-testid="stick-swing-straight"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleSwing('STRAIGHT');
+                }}
+                className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942]/30 border border-[#f5b942]/65 text-[#fff4d4] font-display font-extrabold text-[17px] tracking-[0.05em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+              >
+                ↑ LOFT
+              </button>
+              <button
+                type="button"
+                data-testid="stick-swing-right"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleSwing('RIGHT');
+                }}
+                className="pointer-events-auto h-14 rounded-2xl bg-[#0a151c]/46 border border-white/25 text-white font-display font-extrabold text-[20px] tracking-[0.06em] uppercase backdrop-blur-[2px] active:bg-[#f5b942] active:text-[#0a151c] active:scale-[0.97] transition"
+              >
+                OFF →
+              </button>
+            </div>
+          )
         )}
 
-      {/* BOWLING Bottom Finger Controls (simple delivery chips + 1-tap release meter!) */}
+      {/* BOWLING Controls (thumb-corner dock in landscape leaves pitch & bowler 100% clear!) */}
       {hud.role === 'BOWL' && hud.phase === 'BOWL_AIM' && (
-        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
-          <p className="text-center font-mono text-[10px] font-bold uppercase text-white/90 drop-shadow">
-            Drag pitch to aim · Tap swing/spin again to flip side
-          </p>
-          <div className="pointer-events-auto grid grid-cols-5 gap-1">
-            {BOWL_STYLES.map((st) => {
-              const active = hud.bowlStyle === st.id;
-              const sub =
-                st.id === 'SWING' && active
-                  ? hud.bowlSwingDir < 0 ? 'IN' : 'OUT'
-                  : st.id === 'SPIN' && active
-                    ? hud.bowlSwingDir < 0 ? 'OFF' : 'LEG'
-                    : null;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  data-testid={`stick-delivery-${st.id.toLowerCase()}`}
-                  onClick={() => handleSelectBowlStyle(st.id)}
-                  className={`h-9 rounded-xl border font-mono text-[10px] font-extrabold uppercase transition ${
-                    active
-                      ? 'bg-[#f5b942] text-[#0a151c] border-white/70'
-                      : 'bg-[#0a151c]/65 text-white/85 border-white/20 backdrop-blur-[2px]'
-                  }`}
-                >
-                  {sub ? `${st.label.slice(0, 2)}·${sub}` : st.label}
-                </button>
-              );
-            })}
+        isLandscape ? (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-[max(0.9rem,env(safe-area-inset-left))] pr-[max(0.9rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-end justify-between gap-3">
+            <div className="pointer-events-auto flex flex-col gap-1">
+              <p className="font-mono text-[9.5px] font-bold uppercase text-white/90 drop-shadow">
+                Drag pitch to aim · Tap swing/spin to flip
+              </p>
+              <div className="flex items-center gap-1">
+                {BOWL_STYLES.map((st) => {
+                  const active = hud.bowlStyle === st.id;
+                  const sub =
+                    st.id === 'SWING' && active
+                      ? hud.bowlSwingDir < 0 ? 'IN' : 'OUT'
+                      : st.id === 'SPIN' && active
+                        ? hud.bowlSwingDir < 0 ? 'OFF' : 'LEG'
+                        : null;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      data-testid={`stick-delivery-${st.id.toLowerCase()}`}
+                      onClick={() => handleSelectBowlStyle(st.id)}
+                      className={`h-9 px-2.5 rounded-xl border font-mono text-[10px] font-extrabold uppercase whitespace-nowrap transition ${
+                        active
+                          ? 'bg-[#f5b942] text-[#0a151c] border-white/70'
+                          : 'bg-[#0a151c]/68 text-white/85 border-white/20 backdrop-blur-[2px]'
+                      }`}
+                    >
+                      {sub ? `${st.label.slice(0, 2)}·${sub}` : st.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pointer-events-auto flex items-end gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="stick-bowl-quick-btn"
+                onClick={handleQuickBowl}
+                className="h-[52px] px-3.5 rounded-2xl bg-[#0a151c]/72 border border-[#f5b942]/70 text-[#f5b942] font-mono text-[11px] font-extrabold uppercase active:scale-[0.97] transition"
+              >
+                QUICK
+              </button>
+              <button
+                type="button"
+                data-testid="stick-bowl-btn"
+                onClick={handleBowlPress}
+                className="h-[56px] w-[142px] rounded-2xl bg-[#22b561] hover:bg-[#28ca6d] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl transition"
+              >
+                BOWL
+              </button>
+            </div>
           </div>
-          <div className="pointer-events-auto grid grid-cols-[1fr_76px] gap-2">
-            <button
-              type="button"
-              data-testid="stick-bowl-btn"
-              onClick={handleBowlPress}
-              className="h-14 rounded-2xl bg-[#22b561] hover:bg-[#28ca6d] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl transition"
-            >
-              BOWL
-            </button>
-            <button
-              type="button"
-              data-testid="stick-bowl-quick-btn"
-              onClick={handleQuickBowl}
-              className="h-14 rounded-2xl bg-[#0a151c]/70 border border-[#f5b942]/70 text-[#f5b942] font-mono text-[11px] font-extrabold uppercase active:scale-[0.97] transition"
-            >
-              QUICK
-            </button>
+        ) : (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+            <p className="text-center font-mono text-[10px] font-bold uppercase text-white/90 drop-shadow">
+              Drag pitch to aim · Tap swing/spin again to flip side
+            </p>
+            <div className="pointer-events-auto grid grid-cols-5 gap-1">
+              {BOWL_STYLES.map((st) => {
+                const active = hud.bowlStyle === st.id;
+                const sub =
+                  st.id === 'SWING' && active
+                    ? hud.bowlSwingDir < 0 ? 'IN' : 'OUT'
+                    : st.id === 'SPIN' && active
+                      ? hud.bowlSwingDir < 0 ? 'OFF' : 'LEG'
+                      : null;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    data-testid={`stick-delivery-${st.id.toLowerCase()}`}
+                    onClick={() => handleSelectBowlStyle(st.id)}
+                    className={`h-9 rounded-xl border font-mono text-[10px] font-extrabold uppercase transition ${
+                      active
+                        ? 'bg-[#f5b942] text-[#0a151c] border-white/70'
+                        : 'bg-[#0a151c]/65 text-white/85 border-white/20 backdrop-blur-[2px]'
+                    }`}
+                  >
+                    {sub ? `${st.label.slice(0, 2)}·${sub}` : st.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="pointer-events-auto grid grid-cols-[1fr_76px] gap-2">
+              <button
+                type="button"
+                data-testid="stick-bowl-btn"
+                onClick={handleBowlPress}
+                className="h-14 rounded-2xl bg-[#22b561] hover:bg-[#28ca6d] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl transition"
+              >
+                BOWL
+              </button>
+              <button
+                type="button"
+                data-testid="stick-bowl-quick-btn"
+                onClick={handleQuickBowl}
+                className="h-14 rounded-2xl bg-[#0a151c]/70 border border-[#f5b942]/70 text-[#f5b942] font-mono text-[11px] font-extrabold uppercase active:scale-[0.97] transition"
+              >
+                QUICK
+              </button>
+            </div>
           </div>
-        </div>
+        )
       )}
 
       {hud.role === 'BOWL' && hud.phase === 'BOWL_RELEASE' && (
-        <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
-          <div className="rounded-xl bg-[#0a151c]/82 border border-white/15 px-3 py-2 backdrop-blur-sm">
-            <div className="flex justify-between font-mono text-[9px] font-bold uppercase mb-1">
-              <span className="text-[#c8d3cf]">Early</span>
-              <span className={isBowlReleaseHot ? 'text-[#f5b942]' : 'text-[#22b561]'}>
-                {isBowlReleaseHot ? 'RELEASE NOW!' : 'Hit Gold!'}
-              </span>
-              <span className="text-[#f06861]">No Ball</span>
+        isLandscape ? (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(0.8rem,env(safe-area-inset-bottom))] flex items-end justify-between gap-4">
+            <div className="flex-1 max-w-[380px] rounded-xl bg-[#0a151c]/82 border border-white/15 px-3 py-2 backdrop-blur-sm">
+              <div className="flex justify-between font-mono text-[9px] font-bold uppercase mb-1">
+                <span className="text-[#c8d3cf]">Early</span>
+                <span className={isBowlReleaseHot ? 'text-[#f5b942]' : 'text-[#22b561]'}>
+                  {isBowlReleaseHot ? 'RELEASE NOW!' : 'Hit Gold!'}
+                </span>
+                <span className="text-[#f06861]">No Ball</span>
+              </div>
+              <div className="relative h-5 w-full rounded-full bg-[#1a303f] overflow-hidden border border-white/10">
+                <div className="absolute inset-y-0 left-[29%] w-[42%] bg-[#22b561]/55" />
+                <div className="absolute inset-y-0 left-[42%] w-[16%] bg-[#f5b942]" />
+                <div className="absolute inset-y-0 left-[93%] right-0 bg-[#e03e36]" />
+                <div
+                  className="absolute inset-y-0 w-[5px] bg-white rounded-full -translate-x-1/2 shadow"
+                  style={{ left: `${50 + hud.bowlReleaseCursor * 48}%` }}
+                />
+              </div>
             </div>
-            <div className="relative h-5 w-full rounded-full bg-[#1a303f] overflow-hidden border border-white/10">
-              <div className="absolute inset-y-0 left-[29%] w-[42%] bg-[#22b561]/55" />
-              <div className="absolute inset-y-0 left-[42%] w-[16%] bg-[#f5b942]" />
-              <div className="absolute inset-y-0 left-[93%] right-0 bg-[#e03e36]" />
-              <div
-                className="absolute inset-y-0 w-[5px] bg-white rounded-full -translate-x-1/2 shadow"
-                style={{ left: `${50 + hud.bowlReleaseCursor * 48}%` }}
-              />
-            </div>
+            <button
+              type="button"
+              data-testid="stick-release-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleBowlPress();
+              }}
+              className="pointer-events-auto h-[58px] w-[170px] shrink-0 rounded-2xl bg-[#f5b942] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl"
+            >
+              RELEASE!
+            </button>
           </div>
-          <button
-            type="button"
-            data-testid="stick-release-btn"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              handleBowlPress();
-            }}
-            className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl"
-          >
-            RELEASE!
-          </button>
-        </div>
+        ) : (
+          <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+            <div className="rounded-xl bg-[#0a151c]/82 border border-white/15 px-3 py-2 backdrop-blur-sm">
+              <div className="flex justify-between font-mono text-[9px] font-bold uppercase mb-1">
+                <span className="text-[#c8d3cf]">Early</span>
+                <span className={isBowlReleaseHot ? 'text-[#f5b942]' : 'text-[#22b561]'}>
+                  {isBowlReleaseHot ? 'RELEASE NOW!' : 'Hit Gold!'}
+                </span>
+                <span className="text-[#f06861]">No Ball</span>
+              </div>
+              <div className="relative h-5 w-full rounded-full bg-[#1a303f] overflow-hidden border border-white/10">
+                <div className="absolute inset-y-0 left-[29%] w-[42%] bg-[#22b561]/55" />
+                <div className="absolute inset-y-0 left-[42%] w-[16%] bg-[#f5b942]" />
+                <div className="absolute inset-y-0 left-[93%] right-0 bg-[#e03e36]" />
+                <div
+                  className="absolute inset-y-0 w-[5px] bg-white rounded-full -translate-x-1/2 shadow"
+                  style={{ left: `${50 + hud.bowlReleaseCursor * 48}%` }}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="stick-release-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                handleBowlPress();
+              }}
+              className="pointer-events-auto h-14 rounded-2xl bg-[#f5b942] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.07em] uppercase shadow-xl"
+            >
+              RELEASE!
+            </button>
+          </div>
+        )
       )}
 
       {/* Clean Start Overlay over Live Pitch */}
       {hud.phase === 'MENU' && (
         <div
           data-testid="stick-menu-overlay"
-          className="absolute inset-0 z-30 flex flex-col items-center justify-between py-10 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-[max(2.25rem,env(safe-area-inset-top))] bg-gradient-to-b from-[#0a151c]/55 via-transparent to-[#0a151c]/78"
+          className={`absolute inset-0 z-30 flex flex-col items-center justify-between bg-gradient-to-b from-[#0a151c]/55 via-transparent to-[#0a151c]/82 ${
+            isLandscape
+              ? 'py-2.5 px-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.65rem,env(safe-area-inset-bottom))]'
+              : 'py-10 px-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-[max(2.25rem,env(safe-area-inset-top))]'
+          }`}
         >
+          {/* Top-right subtle fullscreen & mute buttons on Menu */}
+          <div className="absolute top-[max(0.6rem,env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] flex items-center gap-1.5">
+            {fullscreenSupported && (
+              <button
+                type="button"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                onClick={() => void handleToggleFullscreen()}
+                className="h-9 w-9 rounded-full bg-[#0a151c]/65 border border-white/15 text-white flex items-center justify-center active:scale-95"
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              onClick={() => {
+                stickAudio.unlock();
+                setMuted(stickAudio.toggleMute());
+              }}
+              className="h-9 w-9 rounded-full bg-[#0a151c]/65 border border-white/15 text-white flex items-center justify-center active:scale-95"
+            >
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+          </div>
+
           <div className="text-center">
-            <p className="font-mono text-[10px] font-bold tracking-[0.22em] uppercase text-[#f5b942] drop-shadow">
+            <p className="font-mono text-[9.5px] font-bold tracking-[0.22em] uppercase text-[#f5b942] drop-shadow">
               PITCHCRAFT
             </p>
-            <h1 className="font-display font-black text-[56px] sm:text-[62px] leading-[0.88] uppercase text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.6)]">
-              STICK
-              <br />
-              CRICKET
+            <h1
+              className={`font-display font-black leading-[0.86] uppercase text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)] ${
+                isLandscape ? 'text-[36px] lg:text-[54px]' : 'text-[56px] sm:text-[62px]'
+              }`}
+            >
+              {isLandscape ? 'STICK CRICKET' : (
+                <>
+                  STICK
+                  <br />
+                  CRICKET
+                </>
+              )}
             </h1>
-            <p className="mt-2 font-sans text-[13px] font-semibold text-white/90 drop-shadow">
-              Raw timing batting &amp; finger-drag bowling.
-            </p>
-            {hud.stats.bestScore > 0 && (
-              <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#0a151c]/72 border border-[#f5b942]/50 px-3 py-0.5 font-mono text-[11px] font-bold text-[#f5b942]">
-                <Trophy className="h-3 w-3" />
-                {hud.mode === 'BOWL' ? `BEST ${hud.stats.bestScore} WKTS` : `BEST ${hud.stats.bestScore}`}
+            <div className={`flex items-center justify-center gap-2 ${isLandscape ? 'mt-0.5' : 'mt-2 flex-col'}`}>
+              <p className="font-sans text-[11.5px] lg:text-[13px] font-semibold text-white/95 drop-shadow">
+                Raw timing batting &amp; finger-drag bowling.
+              </p>
+              {hud.stats.bestScore > 0 && (
+                <div className="inline-flex items-center gap-1 rounded-full bg-[#0a151c]/72 border border-[#f5b942]/50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#f5b942]">
+                  <Trophy className="h-3 w-3" />
+                  {hud.mode === 'BOWL' ? `BEST ${hud.stats.bestScore} WKTS` : `BEST ${hud.stats.bestScore}`}
+                </div>
+              )}
+            </div>
+
+            {!isLandscape && !rotateDismissed && (
+              <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#0a151c]/78 border border-[#38bdf8]/45 px-3 py-1 font-mono text-[10px] font-bold text-[#bae6fd] shadow">
+                <Smartphone className="h-3.5 w-3.5 rotate-90 text-[#38bdf8]" />
+                <span>Rotate for wide landscape view</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss rotate hint"
+                  onClick={() => setRotateDismissed(true)}
+                  className="ml-0.5 text-white/60 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
               </div>
             )}
           </div>
 
-          <div className="w-full max-w-[340px] flex flex-col items-center gap-2.5">
-            {/* Compact Mode Switch: MATCH / BAT / BOWL */}
-            <div className="grid grid-cols-3 gap-1 w-full rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
-              {MODES.map((m) => {
-                const active = hud.mode === m.id;
-                return (
+          {isLandscape ? (
+            <div className="w-full max-w-[820px] flex flex-col items-center gap-1.5">
+              <div className="w-full flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-[#0a151c]/72 border border-white/15 p-2 backdrop-blur-sm shadow-2xl">
+                {/* Mode */}
+                <div className="flex items-center gap-1 rounded-full bg-black/35 p-1">
+                  {MODES.map((m) => {
+                    const active = hud.mode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        data-testid={`stick-mode-${m.id.toLowerCase()}`}
+                        onClick={() => handleSelectMode(m.id)}
+                        className={`h-8 px-3 rounded-full font-mono text-[10.5px] font-extrabold uppercase transition ${
+                          active ? 'bg-[#22b561] text-[#0a151c]' : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Format + Difficulty */}
+                <div className="flex items-center gap-1 rounded-full bg-black/35 p-1">
+                  {FORMATS.map((f) => {
+                    const active = hud.format === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        data-testid={`stick-format-${f.id.toLowerCase()}`}
+                        onClick={() => handleSelectFormat(f.id)}
+                        className={`h-8 px-3 rounded-full font-mono text-[10.5px] font-bold transition ${
+                          active ? 'bg-[#f5b942] text-[#0a151c]' : 'text-white/80 hover:text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                  <span className="h-4 w-px bg-white/20 mx-0.5" />
+                  {(['EASY', 'PRO'] as StickDifficulty[]).map((d) => {
+                    const active = hud.difficulty === d;
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => handleSelectDifficulty(d)}
+                        className={`h-8 px-2.5 rounded-full font-mono text-[10px] font-bold transition ${
+                          active ? 'bg-[#38bdf8] text-[#0a151c]' : 'text-white/75 hover:text-white'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="stick-play-btn"
+                  onClick={() => handleStart()}
+                  className="h-11 px-7 rounded-xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[26px] tracking-[0.08em] uppercase shadow-[0_6px_20px_rgba(0,0,0,0.45)] flex items-center justify-center gap-2 transition"
+                >
+                  <Play className="h-5 w-5 fill-current" />
+                  PLAY
+                </button>
+              </div>
+
+              <div className="flex items-center justify-center gap-4 flex-wrap">
+                <p className="font-mono text-[10px] font-semibold uppercase text-white/85 drop-shadow">
+                  {hud.mode === 'MATCH'
+                    ? `Bat & bowl · ${hud.stats.maxBalls} balls each`
+                    : hud.mode === 'BOWL'
+                      ? `Defend ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`
+                      : `Chase ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`}
+                </p>
+                {onOpenClassic && (
                   <button
-                    key={m.id}
                     type="button"
-                    data-testid={`stick-mode-${m.id.toLowerCase()}`}
-                    onClick={() => handleSelectMode(m.id)}
-                    className={`h-8 rounded-full font-mono text-[11px] font-extrabold uppercase transition ${
-                      active ? 'bg-[#22b561] text-[#0a151c]' : 'text-white/80 hover:text-white'
-                    }`}
+                    onClick={onOpenClassic}
+                    className="font-sans text-[11px] font-medium text-white/65 underline underline-offset-4 hover:text-white"
                   >
-                    {m.label}
+                    Open Full PitchCraft Modes (Squad, DRS, 1v1)
                   </button>
-                );
-              })}
+                )}
+              </div>
             </div>
+          ) : (
+            <div className="w-full max-w-[340px] flex flex-col items-center gap-2.5">
+              {/* Compact Mode Switch: MATCH / BAT / BOWL */}
+              <div className="grid grid-cols-3 gap-1 w-full rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
+                {MODES.map((m) => {
+                  const active = hud.mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      data-testid={`stick-mode-${m.id.toLowerCase()}`}
+                      onClick={() => handleSelectMode(m.id)}
+                      className={`h-8 rounded-full font-mono text-[11px] font-extrabold uppercase transition ${
+                        active ? 'bg-[#22b561] text-[#0a151c]' : 'text-white/80 hover:text-white'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* Compact Format & Difficulty */}
-            <div className="flex items-center gap-1.5 rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
-              {FORMATS.map((f) => {
-                const active = hud.format === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    data-testid={`stick-format-${f.id.toLowerCase()}`}
-                    onClick={() => handleSelectFormat(f.id)}
-                    className={`h-8 px-4 rounded-full font-mono text-[11px] font-bold transition ${
-                      active ? 'bg-[#f5b942] text-[#0a151c]' : 'text-white/80 hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                );
-              })}
-              <span className="h-4 w-px bg-white/20 mx-0.5" />
-              {(['EASY', 'PRO'] as StickDifficulty[]).map((d) => {
-                const active = hud.difficulty === d;
-                return (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => handleSelectDifficulty(d)}
-                    className={`h-8 px-3 rounded-full font-mono text-[10px] font-bold transition ${
-                      active ? 'bg-[#38bdf8] text-[#0a151c]' : 'text-white/75 hover:text-white'
-                    }`}
-                  >
-                    {d}
-                  </button>
-                );
-              })}
-            </div>
+              {/* Compact Format & Difficulty */}
+              <div className="flex items-center gap-1.5 rounded-full bg-[#0a151c]/75 border border-white/15 p-1 backdrop-blur-sm">
+                {FORMATS.map((f) => {
+                  const active = hud.format === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      data-testid={`stick-format-${f.id.toLowerCase()}`}
+                      onClick={() => handleSelectFormat(f.id)}
+                      className={`h-8 px-4 rounded-full font-mono text-[11px] font-bold transition ${
+                        active ? 'bg-[#f5b942] text-[#0a151c]' : 'text-white/80 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+                <span className="h-4 w-px bg-white/20 mx-0.5" />
+                {(['EASY', 'PRO'] as StickDifficulty[]).map((d) => {
+                  const active = hud.difficulty === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => handleSelectDifficulty(d)}
+                      className={`h-8 px-3 rounded-full font-mono text-[10px] font-bold transition ${
+                        active ? 'bg-[#38bdf8] text-[#0a151c]' : 'text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
 
-            <button
-              type="button"
-              data-testid="stick-play-btn"
-              onClick={() => handleStart()}
-              className="w-full h-16 rounded-2xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[30px] tracking-[0.08em] uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] flex items-center justify-center gap-2 transition"
-            >
-              <Play className="h-6 w-6 fill-current" />
-              PLAY
-            </button>
-
-            <p className="font-mono text-[10px] font-semibold uppercase text-white/85 drop-shadow">
-              {hud.mode === 'MATCH'
-                ? `Bat & bowl · ${hud.stats.maxBalls} balls each`
-                : hud.mode === 'BOWL'
-                  ? `Defend ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`
-                  : `Chase ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`}
-            </p>
-
-            {onOpenClassic && (
               <button
                 type="button"
-                onClick={onOpenClassic}
-                className="font-sans text-[11px] font-medium text-white/65 underline underline-offset-4 hover:text-white"
+                data-testid="stick-play-btn"
+                onClick={() => handleStart()}
+                className="w-full h-16 rounded-2xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[30px] tracking-[0.08em] uppercase shadow-[0_10px_30px_rgba(0,0,0,0.45)] flex items-center justify-center gap-2 transition"
               >
-                Open Full PitchCraft Modes (Squad, DRS, 1v1)
+                <Play className="h-6 w-6 fill-current" />
+                PLAY
               </button>
-            )}
-          </div>
+
+              <p className="font-mono text-[10px] font-semibold uppercase text-white/85 drop-shadow">
+                {hud.mode === 'MATCH'
+                  ? `Bat & bowl · ${hud.stats.maxBalls} balls each`
+                  : hud.mode === 'BOWL'
+                    ? `Defend ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`
+                    : `Chase ${hud.stats.target} runs in ${hud.stats.maxBalls} balls`}
+              </p>
+
+              {onOpenClassic && (
+                <button
+                  type="button"
+                  onClick={onOpenClassic}
+                  className="font-sans text-[11px] font-medium text-white/65 underline underline-offset-4 hover:text-white"
+                >
+                  Open Full PitchCraft Modes (Squad, DRS, 1v1)
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -710,13 +1067,13 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
       {hud.phase === 'INNINGS_BREAK' && (
         <div
           data-testid="stick-innings-break"
-          className="absolute inset-0 z-30 flex items-center justify-center p-5 bg-[#0a151c]/72 backdrop-blur-[2px]"
+          className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#0a151c]/72 backdrop-blur-[2px]"
         >
-          <div className="w-full max-w-[320px] rounded-2xl bg-[#0e1f2b] border border-[#f5b942]/70 p-5 text-center space-y-4 shadow-2xl">
+          <div className="w-full max-w-[340px] max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#0e1f2b] border border-[#f5b942]/70 p-4 sm:p-5 text-center space-y-3 shadow-2xl">
             <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#f5b942]">
               INNINGS BREAK
             </p>
-            <h2 className="font-display font-black text-[44px] leading-none text-white tabular-nums">
+            <h2 className="font-display font-black text-[42px] leading-none text-white tabular-nums">
               {hud.stats.runs}/{hud.stats.wickets}
             </h2>
             <p className="font-sans text-[13px] text-[#c8d3cf]">
@@ -726,7 +1083,7 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
               type="button"
               data-testid="stick-start-second-innings-btn"
               onClick={handleStartSecondInnings}
-              className="w-full h-14 rounded-xl bg-[#22b561] text-[#0a151c] font-display font-black text-[24px] tracking-[0.06em] uppercase"
+              className="w-full h-12 sm:h-14 rounded-xl bg-[#22b561] text-[#0a151c] font-display font-black text-[23px] tracking-[0.06em] uppercase"
             >
               BOWL TO DEFEND
             </button>
@@ -738,63 +1095,71 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
       {hud.phase === 'GAME_OVER' && (
         <div
           data-testid="stick-gameover-overlay"
-          className="absolute inset-0 z-30 flex items-center justify-center p-5 bg-[#0a151c]/70 backdrop-blur-[2px]"
+          className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#0a151c]/70 backdrop-blur-[2px]"
         >
-          <div className="w-full max-w-[332px] rounded-2xl bg-[#0e1f2b] border border-[#f5b942]/70 p-5 text-center shadow-2xl space-y-4">
-            <div>
+          <div
+            className={`w-full max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#0e1f2b] border border-[#f5b942]/70 p-4 shadow-2xl ${
+              isLandscape ? 'max-w-[590px] flex items-center gap-5' : 'max-w-[332px] text-center space-y-3.5'
+            }`}
+          >
+            <div className={isLandscape ? 'flex-1 text-left' : ''}>
               <Trophy
-                className={`h-9 w-9 mx-auto mb-1 ${hud.stats.won ? 'text-[#f5b942]' : 'text-[#9db0ba]'}`}
+                className={`h-8 w-8 mb-1 ${isLandscape ? '' : 'mx-auto'} ${
+                  hud.stats.won ? 'text-[#f5b942]' : 'text-[#9db0ba]'
+                }`}
               />
               <h2
-                className={`font-display font-black text-[40px] leading-none uppercase ${
-                  hud.stats.won ? 'text-[#f5b942]' : 'text-white'
-                }`}
+                className={`font-display font-black leading-none uppercase ${
+                  isLandscape ? 'text-[36px]' : 'text-[40px]'
+                } ${hud.stats.won ? 'text-[#f5b942]' : 'text-white'}`}
               >
                 {hud.stats.won ? 'YOU WIN!' : hud.role === 'BOWL' ? 'CHASED DOWN' : 'INNINGS OVER'}
               </h2>
-              <p className="font-mono text-[13px] font-bold text-[#c8d3cf] mt-1 tabular-nums">
+              <p className="font-mono text-[12px] font-bold text-[#c8d3cf] mt-1 tabular-nums">
                 {hud.stats.runs}/{hud.stats.wickets} ({oversText} ov) · Target {hud.stats.target}
               </p>
+
+              <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+                <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2">
+                  <p className="font-mono text-[9px] text-[#9db0ba]">4s</p>
+                  <p className="font-display font-black text-[24px] leading-none text-[#22b561] tabular-nums">
+                    {hud.stats.fours}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2">
+                  <p className="font-mono text-[9px] text-[#9db0ba]">6s</p>
+                  <p className="font-display font-black text-[24px] leading-none text-[#f5b942] tabular-nums">
+                    {hud.stats.sixes}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2">
+                  <p className="font-mono text-[9px] text-[#9db0ba]">BEST</p>
+                  <p className="font-display font-black text-[24px] leading-none text-[#38bdf8] tabular-nums">
+                    {hud.stats.bestScore}
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2.5">
-                <p className="font-mono text-[9px] text-[#9db0ba]">4s</p>
-                <p className="font-display font-black text-[26px] leading-none text-[#22b561] tabular-nums">
-                  {hud.stats.fours}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2.5">
-                <p className="font-mono text-[9px] text-[#9db0ba]">6s</p>
-                <p className="font-display font-black text-[26px] leading-none text-[#f5b942] tabular-nums">
-                  {hud.stats.sixes}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#0a151c] border border-white/10 p-2.5">
-                <p className="font-mono text-[9px] text-[#9db0ba]">BEST</p>
-                <p className="font-display font-black text-[26px] leading-none text-[#38bdf8] tabular-nums">
-                  {hud.stats.bestScore}
-                </p>
-              </div>
+            <div className={isLandscape ? 'w-[220px] shrink-0 space-y-2' : 'space-y-2'}>
+              <button
+                type="button"
+                data-testid="stick-replay-btn"
+                onClick={() => handleStart()}
+                className="w-full h-[56px] px-4 rounded-xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[21px] tracking-[0.05em] uppercase whitespace-nowrap flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="h-5 w-5 shrink-0" />
+                {hud.stats.won ? 'NEXT MATCH' : 'PLAY AGAIN'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleBackToMenu}
+                className="w-full h-9 rounded-lg font-sans text-[12px] font-semibold text-[#c8d3cf] hover:text-white border border-white/10"
+              >
+                Change Mode / Overs
+              </button>
             </div>
-
-            <button
-              type="button"
-              data-testid="stick-replay-btn"
-              onClick={() => handleStart()}
-              className="w-full h-14 rounded-xl bg-[#f5b942] hover:bg-[#ffca5c] active:scale-[0.98] text-[#0a151c] font-display font-black text-[24px] tracking-[0.06em] uppercase flex items-center justify-center gap-2"
-            >
-              <RotateCcw className="h-5 w-5" />
-              {hud.stats.won ? 'NEXT MATCH' : 'PLAY AGAIN'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleBackToMenu}
-              className="w-full h-9 rounded-lg font-sans text-[12px] font-semibold text-[#c8d3cf] hover:text-white"
-            >
-              Change Mode / Overs
-            </button>
           </div>
         </div>
       )}
@@ -802,11 +1167,11 @@ export function StickCricketGame({ onOpenClassic }: StickCricketGameProps) {
       {/* Lightweight Pause Menu */}
       {menuOpen && hud.phase !== 'MENU' && (
         <div
-          className="absolute inset-0 z-40 flex items-center justify-center p-5 bg-[#0a151c]/75"
+          className="absolute inset-0 z-40 flex items-center justify-center p-4 bg-[#0a151c]/75"
           onClick={() => setMenuOpen(false)}
         >
           <div
-            className="w-full max-w-[280px] rounded-2xl bg-[#0e1f2b] border border-white/15 p-4 space-y-2 shadow-2xl"
+            className="w-full max-w-[300px] max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#0e1f2b] border border-white/15 p-4 space-y-2 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
